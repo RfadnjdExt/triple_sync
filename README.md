@@ -9,24 +9,24 @@ tambahan (mis. output surround/bass) yang harus berbunyi serempak.
 
 ## Fitur
 
-- **Multi-output tersinkron** — sampai 3 output (utama, tambahan, surround) dengan buffer
+- **Multi-output tersinkron**: sampai 3 output (utama, tambahan, surround) dengan buffer
   bersama dan kompensasi latensi per output (`lo0`, `lo1`, `lo2`) plus trim manual.
-- **Mode campuran** — `0` stereo di semua output, `1` stereo dengan output 3 berisi bass + side,
+- **Mode campuran**: `0` stereo di semua output, `1` stereo dengan output 3 berisi bass + side,
   `2` 5.1 (depan, center, surround + LFE + bass).
 - **Reverb stadion** opsional dan **limiter look-ahead** 3 ms (ceiling 0.975) supaya tidak
   clipping saat volume tinggi.
-- **Auto default output** — saat aplikasi dijalankan, default output Windows dipindah ke
+- **Auto default output**: saat aplikasi dijalankan, default output Windows dipindah ke
   `CABLE Input` agar suara sistem otomatis masuk; dikembalikan saat aplikasi keluar
   (termasuk Ctrl+C / jendela ditutup). Bisa dimatikan lewat `autodef=0`.
-- **Master volume dari volume input** — volume dan mute endpoint input dibaca tiap ±100 ms
+- **Master volume dari volume input**: volume dan mute endpoint input dibaca tiap ±100 ms
   lalu dipakai sebagai master volume. Karena default output = `CABLE Input`, tombol volume
   keyboard (mis. F2/F3) atau slider Windows langsung mengatur kekuatan output. Kalau saat start
   volume input 0%/mute, aplikasi menyetelnya ke 100% dan unmute.
 - **Volume output otomatis 40%** setiap kali output tersambung (`vol=40`).
-- **Deteksi perangkat berdasarkan nama** — ID dan nama endpoint disimpan; kalau perangkat
+- **Deteksi perangkat berdasarkan nama**: ID dan nama endpoint disimpan; kalau perangkat
   Bluetooth tersambung ulang dengan ID baru (`Headphones (13- CA-6928V1.6)`), aplikasi tetap
   menemukannya lewat nama yang dinormalisasi.
-- **Auto-pair Bluetooth** — kalau output Bluetooth terkonfigurasi hilang, aplikasi:
+- **Auto-pair Bluetooth**: kalau output Bluetooth terkonfigurasi hilang, aplikasi:
   1. mengaktifkan layanan audio A2DP/AVRCP perangkat yang sudah tersambung tapi endpoint
      audionya belum muncul,
   2. memindai perangkat baru dalam mode pairing lalu memasangkannya otomatis,
@@ -103,17 +103,17 @@ konfirmasi sebelum memakai hasil deteksi.
 
 ## Cara kerja singkat
 
-- **Capture** — thread capture membuka endpoint sumber dengan flag loopback WASAPI, men-decode
+- **Capture**: thread capture membuka endpoint sumber dengan flag loopback WASAPI, men-decode
   audio ke format internal 48 kHz, dan mendorong frame ke ring buffer bersama. Kalau tidak ada
   paket masuk, thread mengisi kekosongan dengan hening berdasarkan jam agar output tidak
   berhenti.
-- **Render** — tiap output punya thread sendiri yang me-resolve perangkat (ID lalu nama) dan
+- **Render**: tiap output punya thread sendiri yang me-resolve perangkat (ID lalu nama) dan
   memompa frame dari ring buffer dengan target antrean `BASE_US` (80 ms) + selisih latensi
   output + trim, plus koreksi drift halus.
-- **DSP** — `src/dsp.rs`: filter low-pass untuk bass, pemisahan side/surround, reverb, dan
+- **DSP**: filter low-pass untuk bass, pemisahan side/surround, reverb, dan
   limiter look-ahead yang diterapkan sama ke semua bus. Master gain = `master.txt` × volume
   input.
-- **Pairing** — `src/bt.rs` memakai API Bluetooth klasik (`bthprops`): inquiry, autentikasi
+- **Pairing**: `src/bt.rs` memakai API Bluetooth klasik (`bthprops`): inquiry, autentikasi
   tanpa PIN, dan pengaktifan layanan audio.
 
 ## Catatan
