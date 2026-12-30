@@ -96,7 +96,7 @@ struct BluetoothDeviceSearchParams {
 }
 
 #[link(name = "bthprops")]
-extern "system" {
+unsafe extern "system" {
     fn BluetoothFindFirstRadio(pbtfrp: *const BluetoothFindRadioParams, ph_radio: *mut Handle) -> Handle;
     fn BluetoothFindRadioClose(h_find: Handle) -> i32;
     fn BluetoothFindFirstDevice(pbtsp: *const BluetoothDeviceSearchParams, pbtbi: *mut BluetoothDeviceInfo) -> Handle;
@@ -114,7 +114,7 @@ extern "system" {
 }
 
 #[link(name = "kernel32")]
-extern "system" {
+unsafe extern "system" {
     fn CloseHandle(h: Handle) -> i32;
 }
 
@@ -147,6 +147,7 @@ pub fn keyword(endpoint_name: &str) -> String {
 }
 
 unsafe fn cleanup_with_radio(radio: Handle, keyword: &str, stop: &AtomicBool) -> usize {
+    unsafe {
     let search = BluetoothDeviceSearchParams {
         dw_size: std::mem::size_of::<BluetoothDeviceSearchParams>() as u32,
         f_return_authenticated: 1,
@@ -183,6 +184,7 @@ unsafe fn cleanup_with_radio(radio: Handle, keyword: &str, stop: &AtomicBool) ->
     }
     BluetoothFindDeviceClose(h);
     removed
+    }
 }
 
 pub fn cleanup_stale(keywords: &[String], stop: &AtomicBool) -> usize {

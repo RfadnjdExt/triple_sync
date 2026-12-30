@@ -96,7 +96,7 @@ const PKEY_FRIENDLY_NAME: PropertyKey = PropertyKey {
 };
 
 #[link(name = "ole32")]
-extern "system" {
+unsafe extern "system" {
     fn CoInitializeEx(reserved: *mut c_void, coinit: u32) -> Hr;
     fn CoUninitialize();
     fn CoCreateInstance(
@@ -111,7 +111,7 @@ extern "system" {
 }
 
 #[link(name = "kernel32")]
-extern "system" {
+unsafe extern "system" {
     fn QueryPerformanceCounter(v: *mut i64) -> i32;
     fn QueryPerformanceFrequency(v: *mut i64) -> i32;
     fn SetConsoleOutputCP(cp: u32) -> i32;
@@ -119,19 +119,21 @@ extern "system" {
 }
 
 #[link(name = "winmm")]
-extern "system" {
+unsafe extern "system" {
     fn timeBeginPeriod(ms: u32) -> u32;
     fn timeEndPeriod(ms: u32) -> u32;
 }
 
 #[link(name = "avrt")]
-extern "system" {
+unsafe extern "system" {
     fn AvSetMmThreadCharacteristicsW(task: *const u16, idx: *mut u32) -> *mut c_void;
 }
 
 unsafe fn vt(p: *mut c_void, i: usize) -> *const c_void {
-    let table = *(p as *const *const *const c_void);
-    *table.add(i)
+    unsafe {
+        let table = *(p as *const *const *const c_void);
+        *table.add(i)
+    }
 }
 
 macro_rules! call {
@@ -167,14 +169,16 @@ impl Drop for Com {
 }
 
 unsafe fn wide_to_string(p: *const u16) -> String {
-    if p.is_null() {
-        return String::new();
+    unsafe {
+        if p.is_null() {
+            return String::new();
+        }
+        let mut n = 0usize;
+        while *p.add(n) != 0 {
+            n += 1;
+        }
+        String::from_utf16_lossy(std::slice::from_raw_parts(p, n))
     }
-    let mut n = 0usize;
-    while *p.add(n) != 0 {
-        n += 1;
-    }
-    String::from_utf16_lossy(std::slice::from_raw_parts(p, n))
 }
 
 fn to_wide(s: &str) -> Vec<u16> {
