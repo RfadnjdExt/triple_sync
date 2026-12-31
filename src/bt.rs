@@ -57,6 +57,10 @@ fn name_of(info: &BLUETOOTH_DEVICE_INFO) -> String {
 }
 
 unsafe fn cleanup_with_radio(radio: HANDLE, keyword: &str, stop: &AtomicBool) -> usize {
+    unsafe { cleanup_impl(radio, keyword, stop, false) }
+}
+
+unsafe fn cleanup_impl(radio: HANDLE, keyword: &str, stop: &AtomicBool, force: bool) -> usize {
     unsafe {
         let search = BLUETOOTH_DEVICE_SEARCH_PARAMS {
             dwSize: size_of::<BLUETOOTH_DEVICE_SEARCH_PARAMS>() as u32,
@@ -78,7 +82,8 @@ unsafe fn cleanup_with_radio(radio: HANDLE, keyword: &str, stop: &AtomicBool) ->
                 break;
             }
             let low = lower(&name_of(&info));
-            if !info.fConnected.as_bool()
+            let ripe = force || !info.fConnected.as_bool();
+            if ripe
                 && (info.fRemembered.as_bool() || info.fAuthenticated.as_bool())
                 && matches(&low, keyword)
             {
@@ -116,6 +121,26 @@ pub fn cleanup_stale(keywords: &[String], stop: &AtomicBool) -> usize {
     let mut removed = 0usize;
     for k in &kw {
         removed += unsafe { cleanup_with_radio(radio, k, stop) };
+    }
+    unsafe {
+        let _ = BluetoothFindRadioClose(find);
+        let _ = CloseHandle(radio);
+    }
+    removed
+}
+
+pub fn forget(keywords: &[String]) -> usize {
+    let kw: Vec<String> = keywords.iter().map(|k| lower(k)).filter(|k| !k.is_empty()).collect();
+    if kw.is_empty() {
+        return 0;
+    }
+    let Some((radio, find)) = radio() else {
+        return 0;
+    };
+    let never = AtomicBool::new(false);
+    let mut removed = 0usize;
+    for k in &kw {
+        removed += unsafe { cleanup_impl(radio, k, &never, true) };
     }
     unsafe {
         let _ = BluetoothFindRadioClose(find);

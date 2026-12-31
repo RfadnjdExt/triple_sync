@@ -237,6 +237,7 @@ fn pair_thread(sh: Arc<Shared>, outs: Vec<(usize, String, String)>) {
     if !targets.is_empty() {
         let mut backoff = 10u64;
         let mut cleaned = vec![false; targets.len()];
+        let mut last_forget: Option<Instant> = None;
         while !sh.stop.load(Relaxed) {
             let mut missing: Vec<String> = Vec::new();
             let mut to_clean: Vec<String> = Vec::new();
@@ -268,9 +269,21 @@ fn pair_thread(sh: Arc<Shared>, outs: Vec<(usize, String, String)>) {
             let known = crate::bt::ensure_audio(&missing);
             if !known.is_empty() {
                 let mut ready = false;
+                let mut broken: Vec<String> = Vec::new();
                 for f in known {
                     sh.note(format!("auto-pair {}: {}", f.name, f.detail));
                     ready |= f.ok;
+                    if !f.ok {
+                        broken.push(crate::bt::keyword(&f.name));
+                    }
+                }
+                if !broken.is_empty()
+                    && last_forget.map(|t| t.elapsed() > Duration::from_secs(300)).unwrap_or(true)
+                {
+                    last_forget = Some(Instant::now());
+                    if crate::bt::forget(&broken) > 0 {
+                        sh.note(String::from("auto-pair: pairing Bluetooth rusak dihapus otomatis; nyalakan perangkat dan aktifkan mode pairing"));
+                    }
                 }
                 if ready {
                     backoff = 10;
