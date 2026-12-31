@@ -21,6 +21,7 @@ pub struct Config {
     pub vpre: u32,
     pub vol: u32,
     pub autodef: u32,
+    pub autocal: u32,
 }
 
 fn base(name: &str) -> PathBuf {
@@ -67,6 +68,7 @@ impl Config {
             vpre: 40,
             vol: 40,
             autodef: 1,
+            autocal: 1,
         }
     }
 

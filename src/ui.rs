@@ -134,7 +134,7 @@ impl TripleSyncApp {
                             .border_color(rgb(0x33406b))
                             .text_xs()
                             .text_color(rgb(0xaab8ff))
-                            .child("GPUI 0.3 / wgpu / tokio / windows 0.62"),
+                            .child("Multi-output audio"),
                     ),
             )
             .child(
@@ -190,7 +190,7 @@ impl TripleSyncApp {
                     .border_color(rgb(0x6b5220))
                     .text_xs()
                     .text_color(rgb(C_AMBER))
-                    .child("Default output Windows bukan perangkat sumber. Pastikan CABLE Input menjadi Default output di pengaturan suara Windows."),
+                    .child("Suara belum masuk ke aplikasi. Buka Settings > System > Sound, lalu pilih CABLE Input sebagai Output."),
             );
         }
         col.child(
@@ -226,8 +226,7 @@ impl TripleSyncApp {
                 .px_1()
                 .text_xs()
                 .text_color(rgb(0x67738c))
-                .child("triple_sync: multi-output audio sync")
-                .child("Rust 2024"),
+                .child("triple_sync: multi-output audio sync"),
         )
     }
 
@@ -249,6 +248,10 @@ impl TripleSyncApp {
             })))
             .child(btn("act_reset_trim", "Reset Trim", Kind::Normal, busy, cx.listener(|this, _, _, cx| {
                 this.reset_trim();
+                cx.notify();
+            })))
+            .child(btn("act_autocal", if self.cfg.autocal != 0 { "Auto-kalibrasi: aktif" } else { "Auto-kalibrasi: mati" }, Kind::Toggle(self.cfg.autocal != 0), busy, cx.listener(|this, _, _, cx| {
+                this.toggle_autocal();
                 cx.notify();
             })))
             .child(btn("act_save", "Simpan Konfigurasi", Kind::Normal, busy, cx.listener(|this, _, _, cx| {
@@ -305,7 +308,7 @@ impl TripleSyncApp {
             ("trim_m50", "-50 ms", -50_000),
             ("trim_m10", "-10 ms", -10_000),
             ("trim_m1", "-1 ms", -1_000),
-            ("trim_zero", "0 ms", i64::MIN),
+            ("trim_zero", "Reset", i64::MIN),
             ("trim_p1", "+1 ms", 1_000),
             ("trim_p10", "+10 ms", 10_000),
             ("trim_p50", "+50 ms", 50_000),
@@ -322,7 +325,7 @@ impl TripleSyncApp {
             .flex_col()
             .gap_3()
             .child(
-                muted("Kalibrasi manual (trim ms): semua output berbunyi tiap 1 detik; trim yang diedit di bawah ini."),
+                muted("Pilih output, nyalakan \"Tes bunyi tiap 1 detik\", lalu geser trim sampai semua bunyi klik terdengar bersamaan."),
             )
             .child(div().flex().items_center().gap_2().children(out_buttons))
             .child(

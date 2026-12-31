@@ -96,7 +96,7 @@ impl Engine {
             let (id, name) = (cfg.out[i].clone(), cfg.out_name[i].clone());
             th.push(thread::spawn(move || render_thread(s, i, id, name)));
         }
-        if !cfg.out[2].is_empty() || !cfg.out_name[2].is_empty() {
+        if cfg.autocal != 0 && (!cfg.out[2].is_empty() || !cfg.out_name[2].is_empty()) {
             let s = sh.clone();
             let (id, name) = (cfg.out[2].clone(), cfg.out_name[2].clone());
             th.push(thread::spawn(move || auto_thread(s, id, name)));
@@ -214,9 +214,13 @@ fn missing(what: &str, id: &str, name: &str) -> String {
 fn auto_thread(sh: Arc<Shared>, id: String, name: String) {
     win::com_init();
     loop {
-        nap(&sh, auto_interval_ms());
+        let wait = auto_interval_ms();
+        sh.log.lock().unwrap().retain(|m| !m.starts_with("sedang kalibrasi") && !m.starts_with("kalibrasi otomatis berikutnya"));
+        sh.note(format!("kalibrasi otomatis berikutnya sekitar {} menit lagi", (wait + 30_000) / 60_000));
+        nap(&sh, wait);
         if sh.stop.load(Relaxed) { break; }
         if !sh.active[2].load(Relaxed) { continue; }
+        sh.note(String::from("sedang kalibrasi otomatis: suara dimatikan sebentar"));
         sh.mute.store(true, Relaxed);
         let r = match win::resolve_dev(&id, &name) {
             Some(d) => crate::calib::measure(&d.id),

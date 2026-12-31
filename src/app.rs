@@ -295,6 +295,18 @@ impl TripleSyncApp {
         }
     }
 
+    pub fn toggle_autocal(&mut self) {
+        let running = self.engine.is_some();
+        self.stop_engine(true);
+        self.cfg.autocal = if self.cfg.autocal != 0 { 0 } else { 1 };
+        if let Err(e) = self.cfg.save() {
+            self.log(e);
+        }
+        if running {
+            self.start_engine();
+        }
+    }
+
     pub fn sync_cfg(&mut self) {
         if let Some(e) = &self.engine {
             for i in 0..3 {
