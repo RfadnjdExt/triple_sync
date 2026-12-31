@@ -22,6 +22,7 @@ pub struct Config {
     pub vol: u32,
     pub autodef: u32,
     pub autocal: u32,
+    pub gain: [i32; 3], // peredaman per output, centi-dB (<= 0)
 }
 
 fn base(name: &str) -> PathBuf {
@@ -69,6 +70,7 @@ impl Config {
             vol: 40,
             autodef: 1,
             autocal: 1,
+            gain: [0; 3],
         }
     }
 

@@ -130,6 +130,131 @@ fn measure_at(out_id: &str, gain: f32) -> Result<i64, String> {
     Ok(res[res.len() / 2])
 }
 
+// Filter 300 Hz - 4 kHz: rentang yang cukup akurat di mikrofon laptop.
+#[derive(Default)]
+struct Band {
+    low: f32,
+    high: f32,
+}
+
+impl Band {
+    fn step(&mut self, x: f32) -> f32 {
+        let a = |f: f32| 1.0 - (-std::f32::consts::TAU * f / RATE as f32).exp();
+        self.low += a(300.0) * (x - self.low);
+        self.high += a(4000.0) * ((x - self.low) - self.high);
+        self.high
+    }
+}
+
+fn db(x: &[f32]) -> f32 {
+    10.0 * (x.iter().map(|v| v * v).sum::<f32>() / x.len().max(1) as f32 + 1e-12).log10()
+}
+
+// Mengembalikan (level noise, level ruangan) dalam dB relatif mikrofon.
+fn measure_level(out_id: &str, vol: u32) -> Result<(f32, f32), String> {
+    let en = Enumerator::new()?;
+    let mic = en.default_device(1)?.client()?;
+    mic.initialize(FLAGS, 2_000_000, &win::float_format(1, RATE))?;
+    let cc = mic.capture_service()?;
+    let dev = en.get(out_id)?;
+    if let Ok(ev) = dev.endpoint_volume() {
+        let _ = ev.set_volume(vol as f32 / 100.0);
+        let _ = ev.set_mute(false);
+    }
+    let cl = dev.client()?;
+    cl.initialize(FLAGS, 2_000_000, &win::float_format(2, RATE))?;
+    let rc = cl.render_service()?;
+    rc.write(&hush(PAD as usize))?;
+    mic.start()?;
+    cl.start()?;
+    let mut rec: Vec<f32> = Vec::new();
+    let mut shape = Band::default();
+    let mut seed = 0x2545_f491u32;
+    let t0 = Instant::now();
+    let run = (|| -> Result<(), String> {
+        while t0.elapsed().as_millis() < 4800 {
+            while let Some(p) = cc.read(4)? {
+                if p.silent {
+                    rec.extend(std::iter::repeat(0.0f32).take(p.frames as usize));
+                } else {
+                    for c in p.data.chunks_exact(4) {
+                        rec.push(f32::from_le_bytes([c[0], c[1], c[2], c[3]]));
+                    }
+                }
+            }
+            let need = PAD - cl.padding()? as i64;
+            if need > 0 {
+                let ms = t0.elapsed().as_millis() as f32;
+                if (1500.0..4500.0).contains(&ms) {
+                    let fade = ((ms - 1500.0) / 200.0).min((4500.0 - ms) / 200.0).clamp(0.0, 1.0);
+                    let buf: Vec<[f32; 2]> = (0..need)
+                        .map(|_| {
+                            seed ^= seed << 13;
+                            seed ^= seed >> 17;
+                            seed ^= seed << 5;
+                            let white = seed as f32 / u32::MAX as f32 * 2.0 - 1.0;
+                            let v = shape.step(white) * 0.35 * fade;
+                            [v, v]
+                        })
+                        .collect();
+                    rc.write(&buf)?;
+                } else {
+                    rc.write(&hush(need as usize))?;
+                }
+            }
+            sleep(Duration::from_millis(3));
+        }
+        Ok(())
+    })();
+    let _ = cl.stop();
+    let _ = mic.stop();
+    run?;
+    let at = |s: f32| (s * RATE as f32) as usize;
+    if rec.len() < at(4.2) {
+        return Err(String::from("mikrofon tidak memberi cukup data"));
+    }
+    let mut f = Band::default();
+    let x: Vec<f32> = rec.iter().map(|&v| f.step(v)).collect();
+    Ok((db(&x[at(2.4)..at(4.2)]), db(&x[at(0.5)..at(1.4)])))
+}
+
+pub fn run_level(cfg: &mut Config, names: &[String; 3], log: &mut dyn FnMut(&str)) {
+    log("Menyamakan volume: duduk tenang, laptop di posisi dengarmu.");
+    let mut found: Vec<(usize, f32)> = Vec::new();
+    for i in 0..3 {
+        if cfg.out[i].is_empty() && cfg.out_name[i].is_empty() {
+            continue;
+        }
+        log(&format!("Mengukur volume output {} ({}) ...", i + 1, names[i]));
+        let r = match win::resolve_dev(&cfg.out[i], &cfg.out_name[i]) {
+            Some(d) => measure_level(&d.id, cfg.vol),
+            None => Err(String::from("perangkat tidak ditemukan")),
+        };
+        match r {
+            Ok((level, room)) if level - room >= 10.0 => found.push((i, level)),
+            Ok(_) => {
+                log("  noise kurang terdengar di atas suara ruangan. Volume tidak diubah.");
+                return;
+            }
+            Err(e) => {
+                log(&format!("  gagal: {}. Volume tidak diubah.", e));
+                return;
+            }
+        }
+    }
+    if found.len() < 2 {
+        log("Butuh minimal 2 output untuk disamakan.");
+        return;
+    }
+    let min = found.iter().map(|x| x.1).fold(f32::MAX, f32::min);
+    cfg.gain = [0; 3];
+    for (i, level) in found {
+        let g = (min - level).max(-20.0);
+        cfg.gain[i] = (g * 100.0).round() as i32;
+        log(&format!("  output {}: diredam {:.1} dB", i + 1, -g));
+    }
+}
+
 pub fn run(cfg: &mut Config, names: &[String; 3], only: Option<usize>, log: &mut dyn FnMut(&str)) {
     log("Kalibrasi memakai mikrofon laptop. Ruangan tenang, volume cukup, dekatkan semua output ke mikrofon.");
     let en = match Enumerator::new() {

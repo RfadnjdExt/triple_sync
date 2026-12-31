@@ -22,6 +22,7 @@ pub struct Shared {
     pub active: [AtomicBool; 3],
     pub qus: [AtomicI64; 3],
     pub mute: AtomicBool, pub cap_active: AtomicBool,
+    pub gain: [f32; 3],
     pub solo: AtomicI32,
     pub vol: AtomicUsize,
     pub channels: AtomicUsize,
@@ -40,6 +41,7 @@ impl Shared {
             active: from_fn(|_| AtomicBool::new(false)),
             qus: from_fn(|_| AtomicI64::new(0)),
             mute: AtomicBool::new(false), cap_active: AtomicBool::new(false),
+            gain: from_fn(|i| 10f32.powf(cfg.gain[i] as f32 / 2000.0)),
             solo: AtomicI32::new(-1),
             vol: AtomicUsize::new(cfg.vol.min(100) as usize),
             channels: AtomicUsize::new(0),
@@ -494,7 +496,7 @@ fn pump(sh: &Arc<Shared>, i: usize, cl: &AudioClient, rc: &RenderClient, buf: i6
                 lag = l;
             }
             let solo = sh.solo.load(Relaxed);
-            if sh.mute.load(Relaxed) || (solo >= 0 && solo != i as i32) { frames.fill([0.0; 2]); } rc.write(&frames)?;
+            if sh.mute.load(Relaxed) || (solo >= 0 && solo != i as i32) { frames.fill([0.0; 2]); } for f in frames.iter_mut() { f[0] *= sh.gain[i]; f[1] *= sh.gain[i]; } rc.write(&frames)?;
             sh.qus[i].store((lag * 1_000_000.0 / RATE as f64) as i64, Relaxed);
         }
         thread::sleep(Duration::from_millis(4));

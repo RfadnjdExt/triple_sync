@@ -242,6 +242,14 @@ impl TripleSyncApp {
                 this.start_calib(None);
                 cx.notify();
             })))
+            .child(btn("act_level", "Samakan Volume", Kind::Normal, no_engine, cx.listener(|this, _, _, cx| {
+                this.start_level();
+                cx.notify();
+            })))
+            .child(btn("act_level_reset", "Reset Volume", Kind::Normal, no_engine, cx.listener(|this, _, _, cx| {
+                this.reset_level();
+                cx.notify();
+            })))
             .child(btn("act_tone", "Bunyi Tes", Kind::Normal, no_engine, cx.listener(|this, _, _, cx| {
                 this.tone_test();
                 cx.notify();

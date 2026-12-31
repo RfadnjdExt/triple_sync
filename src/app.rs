@@ -427,6 +427,34 @@ impl TripleSyncApp {
         self.calib_rx = Some(rx);
     }
 
+    pub fn start_level(&mut self) {
+        if self.busy.is_some() || self.engine.is_none() {
+            return;
+        }
+        self.finish_trim();
+        self.stop_engine(true);
+        self.busy = Some(String::from("Menyamakan volume"));
+        let mut c = self.cfg.clone();
+        let names = self.names.clone();
+        let sink = self.sink.clone();
+        let (tx, rx) = mpsc::channel();
+        self.rt.spawn_blocking(move || {
+            let mut log = |line: &str| sink.push(line.to_string());
+            calib::run_level(&mut c, &names, &mut log);
+            let _ = tx.send(c);
+        });
+        self.calib_rx = Some(rx);
+    }
+
+    pub fn reset_level(&mut self) {
+        self.stop_engine(true);
+        self.cfg.gain = [0; 3];
+        if let Err(e) = self.cfg.save() {
+            self.log(e);
+        }
+        self.start_engine();
+    }
+
     pub fn tone_test(&mut self) {
         let Some(e) = &self.engine else {
             self.log("Engine audio belum berjalan.");
@@ -546,6 +574,7 @@ impl TripleSyncApp {
         nc.out[2] = o2_d.id.clone();
         nc.out_name[2] = o2_d.name.clone();
         nc.lo = [None; 3];
+        nc.gain = [0; 3];
         nc.trim = [0; 3];
         self.stop_engine(false);
         if let Some(name) = win::restore_default(&old_capture) {
