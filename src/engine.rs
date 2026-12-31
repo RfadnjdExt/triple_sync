@@ -234,69 +234,76 @@ fn pair_thread(sh: Arc<Shared>, outs: Vec<(usize, String, String)>) {
             }
         })
         .collect();
-    if !targets.is_empty() {
-        let mut backoff = 10u64;
-        let mut cleaned = vec![false; targets.len()];
-        while !sh.stop.load(Relaxed) {
-            let mut missing: Vec<String> = Vec::new();
-            let mut to_clean: Vec<String> = Vec::new();
-            for (ti, (i, id, name, kw)) in targets.iter().enumerate() {
-                if sh.active[*i].load(Relaxed) {
-                    if !cleaned[ti] {
-                        cleaned[ti] = true;
-                        to_clean.push(kw.clone());
-                    }
-                    continue;
+    let mut backoff = 10u64;
+    let mut cleaned = vec![false; targets.len()];
+    while !sh.stop.load(Relaxed) {
+        let mut missing: Vec<String> = Vec::new();
+        let mut to_clean: Vec<String> = Vec::new();
+        for (ti, (i, id, name, kw)) in targets.iter().enumerate() {
+            if sh.active[*i].load(Relaxed) {
+                if !cleaned[ti] {
+                    cleaned[ti] = true;
+                    to_clean.push(kw.clone());
                 }
-                if win::resolve_dev(id, name).is_some() {
-                    continue;
-                }
-                cleaned[ti] = false;
-                missing.push(kw.clone());
-            }
-            if !to_clean.is_empty() {
-                let removed = crate::bt::cleanup_stale(&to_clean, &sh.stop);
-                if removed > 0 {
-                    sh.note(format!("auto-pair: {} riwayat Bluetooth lama bernama sama dihapus", removed));
-                }
-            }
-            if missing.is_empty() {
-                backoff = 10;
-                nap(&sh, 1000);
                 continue;
             }
-            let mut ready = false;
-            for f in crate::bt::ensure_audio(&missing) {
+            if win::resolve_dev(id, name).is_some() {
+                continue;
+            }
+            cleaned[ti] = false;
+            missing.push(kw.clone());
+        }
+        let fixed = crate::bt::ALWAYS_CONNECT;
+        if !missing.iter().any(|k| k.contains(fixed)) && win::resolve_dev("", fixed).is_none() {
+            missing.push(fixed.to_string());
+        }
+        if !to_clean.is_empty() {
+            let removed = crate::bt::cleanup_stale(&to_clean, &sh.stop);
+            if removed > 0 {
+                sh.note(format!("auto-pair: {} riwayat Bluetooth lama bernama sama dihapus", removed));
+            }
+        }
+        if missing.is_empty() {
+            backoff = 10;
+            nap(&sh, 1000);
+            continue;
+        }
+        let mut ready = false;
+        for f in crate::bt::ensure_audio(&missing) {
+            sh.note(format!("auto-pair {}: {}", f.name, f.detail));
+            ready |= f.ok;
+        }
+        if !ready {
+            if missing.iter().any(|k| k.contains(fixed)) {
+                for f in crate::bt::reconnect(fixed) {
+                    sh.note(format!("auto-connect {}: {}", f.name, f.detail));
+                }
+            }
+            let mut found = crate::bt::pair_unpaired(&missing, &sh.stop);
+            if !found.iter().any(|f| f.ok) && !sh.stop.load(Relaxed) {
+                match crate::bt::scan_and_pair(&missing) {
+                    Ok(more) => found.extend(more),
+                    Err(e) => sh.note(format!("auto-pair: {}", e)),
+                }
+            }
+            if found.is_empty() {
+                sh.note(format!(
+                    "auto-pair: {} belum ditemukan saat pemindaian; nyalakan perangkat dan aktifkan mode pairing",
+                    missing.join(", ")
+                ));
+            }
+            for f in found {
                 sh.note(format!("auto-pair {}: {}", f.name, f.detail));
                 ready |= f.ok;
             }
-            if !ready {
-                let mut found = crate::bt::pair_unpaired(&missing, &sh.stop);
-                if !found.iter().any(|f| f.ok) && !sh.stop.load(Relaxed) {
-                    match crate::bt::scan_and_pair(&missing) {
-                        Ok(more) => found.extend(more),
-                        Err(e) => sh.note(format!("auto-pair: {}", e)),
-                    }
-                }
-                if found.is_empty() {
-                    sh.note(format!(
-                        "auto-pair: {} belum ditemukan saat pemindaian; nyalakan perangkat dan aktifkan mode pairing",
-                        missing.join(", ")
-                    ));
-                }
-                for f in found {
-                    sh.note(format!("auto-pair {}: {}", f.name, f.detail));
-                    ready |= f.ok;
-                }
-            }
-            if ready {
-                backoff = 10;
-                nap(&sh, 3000);
-                continue;
-            }
-            backoff = (backoff * 2).min(60);
-            nap(&sh, backoff * 1000);
         }
+        if ready {
+            backoff = 10;
+            nap(&sh, 3000);
+            continue;
+        }
+        backoff = (backoff * 2).min(60);
+        nap(&sh, backoff * 1000);
     }
     win::com_uninit();
 }

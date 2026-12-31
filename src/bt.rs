@@ -13,7 +13,7 @@ use windows_future::{AsyncStatus, IAsyncOperation};
 use windows::Win32::Devices::Bluetooth::{
     BluetoothAuthenticateDeviceEx, BluetoothFindDeviceClose, BluetoothFindFirstDevice,
     BluetoothFindFirstRadio, BluetoothFindNextDevice, BluetoothFindRadioClose, BluetoothRemoveDevice,
-    BluetoothSetServiceState, AUTHENTICATION_REQUIREMENTS, BLUETOOTH_DEVICE_INFO,
+    BluetoothSetServiceState, AUTHENTICATION_REQUIREMENTS, BLUETOOTH_DEVICE_INFO, BLUETOOTH_SERVICE_DISABLE,
     BLUETOOTH_DEVICE_SEARCH_PARAMS, BLUETOOTH_FIND_RADIO_PARAMS, BLUETOOTH_SERVICE_ENABLE,
 };
 use windows::Win32::Foundation::{CloseHandle, HANDLE};
@@ -21,6 +21,8 @@ use windows::Win32::Foundation::{CloseHandle, HANDLE};
 const AUDIO_SINK: GUID = GUID::from_u128(0x0000_110b_0000_1000_8000_0080_5f9b_34fb);
 const AVRCP_TARGET: GUID = GUID::from_u128(0x0000_110c_0000_1000_8000_0080_5f9b_34fb);
 const AVRCP_CONTROLLER: GUID = GUID::from_u128(0x0000_110e_0000_1000_8000_0080_5f9b_34fb);
+
+pub const ALWAYS_CONNECT: &str = "ca-6928v1.6";
 
 pub struct Found {
     pub name: String,
@@ -185,6 +187,52 @@ pub fn ensure_audio(keywords: &[String]) -> Vec<Found> {
                     format!("tersambung tetapi layanan audio gagal diaktifkan (kode 0x{:X})", svc_err)
                 };
                 found.push(Found { name, detail, ok: svc_err == 0 });
+            }
+            info = new_info();
+            if unsafe { BluetoothFindNextDevice(h, &mut info) }.is_err() {
+                break;
+            }
+        }
+        let _ = unsafe { BluetoothFindDeviceClose(h) };
+    }
+    unsafe {
+        let _ = BluetoothFindRadioClose(find);
+        let _ = CloseHandle(radio);
+    }
+    found
+}
+
+pub fn reconnect(keyword: &str) -> Vec<Found> {
+    let mut found = Vec::new();
+    let Some((radio, find)) = radio() else {
+        return found;
+    };
+    let search = BLUETOOTH_DEVICE_SEARCH_PARAMS {
+        dwSize: size_of::<BLUETOOTH_DEVICE_SEARCH_PARAMS>() as u32,
+        fReturnAuthenticated: true.into(),
+        fReturnRemembered: true.into(),
+        fReturnUnknown: false.into(),
+        fReturnConnected: true.into(),
+        fIssueInquiry: false.into(),
+        cTimeoutMultiplier: 0,
+        hRadio: radio,
+    };
+    let mut info = new_info();
+    if let Ok(h) = unsafe { BluetoothFindFirstDevice(&search, &mut info) } {
+        loop {
+            let name = name_of(&info);
+            if !info.fConnected.as_bool() && matches(&lower(&name), keyword) {
+                unsafe {
+                    let _ = BluetoothSetServiceState(Some(radio), &info, &AUDIO_SINK, BLUETOOTH_SERVICE_DISABLE);
+                }
+                thread::sleep(Duration::from_secs(1));
+                let rc = unsafe { enable_audio(radio, &info) };
+                let detail = if rc == 0 {
+                    String::from("mencoba menyambung ulang")
+                } else {
+                    format!("gagal menyambung ulang (kode 0x{:X})", rc)
+                };
+                found.push(Found { name, detail, ok: rc == 0 });
             }
             info = new_info();
             if unsafe { BluetoothFindNextDevice(h, &mut info) }.is_err() {
