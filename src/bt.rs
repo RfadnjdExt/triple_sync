@@ -2,11 +2,7 @@ use std::mem::size_of;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::thread;
 use std::time::{Duration, Instant};
-use windows::core::{GUID, PCWSTR, PWSTR};
-use windows::Win32::Foundation::ERROR_SUCCESS;
-use windows::Win32::System::Registry::{
-    RegCloseKey, RegEnumKeyExW, RegOpenKeyExW, HKEY, HKEY_LOCAL_MACHINE, KEY_READ,
-};
+use windows::core::GUID;
 use windows::Devices::Bluetooth::BluetoothDevice;
 use windows::Devices::Enumeration::{
     DeviceInformation, DeviceInformationCustomPairing, DeviceInformationPairing, DevicePairingKinds,
@@ -30,6 +26,22 @@ pub struct Found {
     pub name: String,
     pub detail: String,
     pub ok: bool,
+}
+
+const ALREADY_ENABLED: u32 = 0x8007_0057;
+const ALREADY_ENABLED_WIN32: u32 = 0x57;
+const ALREADY_AUTHENTICATED: u32 = 259;
+
+unsafe fn enable_audio(radio: HANDLE, info: &BLUETOOTH_DEVICE_INFO) -> u32 {
+    let set = |g: &GUID| unsafe { BluetoothSetServiceState(Some(radio), info, g, BLUETOOTH_SERVICE_ENABLE) };
+    let a2dp = set(&AUDIO_SINK);
+    let _ = set(&AVRCP_TARGET);
+    let _ = set(&AVRCP_CONTROLLER);
+    if a2dp == ALREADY_ENABLED || a2dp == ALREADY_ENABLED_WIN32 {
+        0
+    } else {
+        a2dp
+    }
 }
 
 fn lower(s: &str) -> String {
@@ -70,10 +82,6 @@ fn name_of(info: &BLUETOOTH_DEVICE_INFO) -> String {
 }
 
 unsafe fn cleanup_with_radio(radio: HANDLE, keyword: &str, stop: &AtomicBool) -> usize {
-    unsafe { cleanup_impl(radio, keyword, stop, false) }
-}
-
-unsafe fn cleanup_impl(radio: HANDLE, keyword: &str, stop: &AtomicBool, force: bool) -> usize {
     unsafe {
         let search = BLUETOOTH_DEVICE_SEARCH_PARAMS {
             dwSize: size_of::<BLUETOOTH_DEVICE_SEARCH_PARAMS>() as u32,
@@ -95,7 +103,7 @@ unsafe fn cleanup_impl(radio: HANDLE, keyword: &str, stop: &AtomicBool, force: b
                 break;
             }
             let low = lower(&name_of(&info));
-            let ripe = force || !info.fConnected.as_bool();
+            let ripe = !info.fConnected.as_bool();
             if ripe
                 && (info.fRemembered.as_bool() || info.fAuthenticated.as_bool())
                 && matches(&low, keyword)
@@ -142,117 +150,6 @@ pub fn cleanup_stale(keywords: &[String], stop: &AtomicBool) -> usize {
     removed
 }
 
-fn to_wide(s: &str) -> Vec<u16> {
-    let mut v: Vec<u16> = s.encode_utf16().collect();
-    v.push(0);
-    v
-}
-
-fn audio_node(address: u64) -> bool {
-    let key = to_wide(&format!(
-        "SYSTEM\\CurrentControlSet\\Enum\\BTHENUM\\Dev_{:012X}",
-        address
-    ));
-    unsafe {
-        let mut h = HKEY::default();
-        if RegOpenKeyExW(
-            HKEY_LOCAL_MACHINE,
-            PCWSTR(key.as_ptr()),
-            None,
-            KEY_READ,
-            &mut h,
-        ) != ERROR_SUCCESS
-        {
-            return false;
-        }
-        let mut found = false;
-        let mut i = 0u32;
-        loop {
-            let mut buf = [0u16; 256];
-            let mut len = buf.len() as u32;
-            if RegEnumKeyExW(h, i, Some(PWSTR(buf.as_mut_ptr())), &mut len, None, None, None, None)
-                != ERROR_SUCCESS
-            {
-                break;
-            }
-            let name = String::from_utf16_lossy(&buf[..len as usize]).to_lowercase();
-            if name.contains("_c00000000") {
-                found = true;
-                break;
-            }
-            i += 1;
-        }
-        let _ = RegCloseKey(h);
-        found
-    }
-}
-
-pub fn broken_records(keywords: &[String]) -> Vec<String> {
-    let kw: Vec<String> = keywords.iter().map(|k| lower(k)).filter(|k| !k.is_empty()).collect();
-    let mut out = Vec::new();
-    if kw.is_empty() {
-        return out;
-    }
-    let Some((radio, find)) = radio() else {
-        return out;
-    };
-    let search = BLUETOOTH_DEVICE_SEARCH_PARAMS {
-        dwSize: size_of::<BLUETOOTH_DEVICE_SEARCH_PARAMS>() as u32,
-        fReturnAuthenticated: true.into(),
-        fReturnRemembered: true.into(),
-        fReturnUnknown: false.into(),
-        fReturnConnected: true.into(),
-        fIssueInquiry: false.into(),
-        cTimeoutMultiplier: 0,
-        hRadio: radio,
-    };
-    let mut info = new_info();
-    if let Ok(h) = unsafe { BluetoothFindFirstDevice(&search, &mut info) } {
-        loop {
-            let name = name_of(&info);
-            let low = lower(&name);
-            if (info.fRemembered.as_bool() || info.fAuthenticated.as_bool())
-                && kw.iter().any(|k| matches(&low, k))
-            {
-                let address = unsafe { info.Address.Anonymous.ullLong };
-                if !audio_node(address) {
-                    out.push(name);
-                }
-            }
-            info = new_info();
-            if unsafe { BluetoothFindNextDevice(h, &mut info) }.is_err() {
-                break;
-            }
-        }
-        let _ = unsafe { BluetoothFindDeviceClose(h) };
-    }
-    unsafe {
-        let _ = BluetoothFindRadioClose(find);
-        let _ = CloseHandle(radio);
-    }
-    out
-}
-
-pub fn forget(keywords: &[String]) -> usize {
-    let kw: Vec<String> = keywords.iter().map(|k| lower(k)).filter(|k| !k.is_empty()).collect();
-    if kw.is_empty() {
-        return 0;
-    }
-    let Some((radio, find)) = radio() else {
-        return 0;
-    };
-    let never = AtomicBool::new(false);
-    let mut removed = 0usize;
-    for k in &kw {
-        removed += unsafe { cleanup_impl(radio, k, &never, true) };
-    }
-    unsafe {
-        let _ = BluetoothFindRadioClose(find);
-        let _ = CloseHandle(radio);
-    }
-    removed
-}
-
 pub fn ensure_audio(keywords: &[String]) -> Vec<Found> {
     let kw: Vec<String> = keywords.iter().map(|k| lower(k)).filter(|k| !k.is_empty()).collect();
     if kw.is_empty() {
@@ -281,13 +178,7 @@ pub fn ensure_audio(keywords: &[String]) -> Vec<Found> {
                 && (info.fAuthenticated.as_bool() || info.fRemembered.as_bool())
                 && kw.iter().any(|k| matches(&low, k))
             {
-                let mut svc_err = 0u32;
-                for g in [&AUDIO_SINK, &AVRCP_TARGET, &AVRCP_CONTROLLER] {
-                    let rc = unsafe { BluetoothSetServiceState(Some(radio), &info, g, BLUETOOTH_SERVICE_ENABLE) };
-                    if rc != 0 && svc_err == 0 {
-                        svc_err = rc;
-                    }
-                }
+                let svc_err = unsafe { enable_audio(radio, &info) };
                 let detail = if svc_err == 0 {
                     String::from("sudah tersambung, layanan audio aktif")
                 } else {
@@ -347,31 +238,24 @@ pub fn scan_and_pair(keywords: &[String]) -> Result<Vec<Found>, String> {
     let never = AtomicBool::new(false);
     for (name, k, mut info) in matches_new {
         let removed = unsafe { cleanup_with_radio(radio, &k, &never) };
-        let hr = unsafe {
-            BluetoothAuthenticateDeviceEx(None, Some(radio), &mut info, None, AUTHENTICATION_REQUIREMENTS(0)) as i32
+        let rc = unsafe {
+            BluetoothAuthenticateDeviceEx(None, Some(radio), &mut info, None, AUTHENTICATION_REQUIREMENTS(0))
         };
-        let mut svc_err = 0u32;
-        if hr >= 0 {
-            for g in [&AUDIO_SINK, &AVRCP_TARGET, &AVRCP_CONTROLLER] {
-                let rc = unsafe { BluetoothSetServiceState(Some(radio), &info, g, BLUETOOTH_SERVICE_ENABLE) };
-                if rc != 0 && svc_err == 0 {
-                    svc_err = rc;
-                }
-            }
-        }
-        let mut detail = if hr >= 0 {
+        let paired = rc == 0 || rc == ALREADY_AUTHENTICATED;
+        let svc_err = if paired { unsafe { enable_audio(radio, &info) } } else { 0 };
+        let mut detail = if paired {
             if svc_err == 0 {
                 String::from("terpasang, layanan audio aktif")
             } else {
                 format!("terpasang (kode layanan 0x{:X})", svc_err)
             }
         } else {
-            format!("gagal dipasangkan (0x{:08X})", hr as u32)
+            format!("gagal dipasangkan (kode {})", rc)
         };
         if removed > 0 {
             detail = format!("{} perangkat lama dihapus, {}", removed, detail);
         }
-        found.push(Found { name, detail, ok: hr >= 0 && svc_err == 0 });
+        found.push(Found { name, detail, ok: paired && svc_err == 0 });
     }
     unsafe {
         let _ = BluetoothFindRadioClose(find);
@@ -447,7 +331,7 @@ pub fn pair_unpaired(keywords: &[String], stop: &AtomicBool) -> Vec<Found> {
     if kw.is_empty() {
         return out;
     }
-    let Ok(sel) = BluetoothDevice::GetDeviceSelector() else {
+    let Ok(sel) = BluetoothDevice::GetDeviceSelectorFromPairingState(false) else {
         return out;
     };
     let Ok(op) = DeviceInformation::FindAllAsyncAqsFilter(&sel) else {

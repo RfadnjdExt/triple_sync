@@ -32,9 +32,10 @@ tambahan (mis. output surround/bass) yang harus berbunyi serempak.
 - **Auto-pair Bluetooth**: kalau output Bluetooth terkonfigurasi hilang, aplikasi:
   1. mengaktifkan layanan audio A2DP/AVRCP perangkat yang sudah tersambung tapi endpoint
      audionya belum muncul,
-  2. memindai perangkat baru dalam mode pairing lalu memasangkannya otomatis,
-  3. menghapus pairing/riwayat lama bernama sama yang tidak sedang tersambung (duplikat
-     yang menumpuk), tanpa menyentuh perangkat yang aktif.
+  2. memasangkan perangkat lewat jalur Windows (WinRT `DeviceInformation.Pairing`, tanpa
+     dialog) lalu memindai perangkat baru sebagai cadangan,
+  3. hanya menghapus riwayat lama bernama sama yang tidak sedang tersambung, tanpa
+     menyentuh perangkat yang aktif maupun pairing yang sedang dipakai.
 - **Auto-kalibrasi** output 3 secara berkala (tiap 5 menit) memakai mikrofon.
 - **Log**: aktivitas penting ditulis ke berkas `triple_sync.log` dan panel LOG di jendela.
 
@@ -134,8 +135,10 @@ dibaca untuk migrasi. Setelah migrasi, penyimpanan memakai `triple_sync.json`.
 - **DSP**: filter low-pass untuk bass, pemisahan side/surround, reverb, dan
   limiter look-ahead yang diterapkan sama ke semua bus. Master gain = `master.txt` x volume
   input.
-- **Pairing**: `src/bt.rs` memakai API Bluetooth klasik (`windows` crate, `Win32_Devices_Bluetooth`):
-  inquiry, autentikasi tanpa PIN, dan pengaktifan layanan audio.
+- **Pairing**: `src/bt.rs` memakai WinRT `DeviceInformation.Pairing` (tanpa dialog) untuk
+  memasangkan perangkat, dengan API Bluetooth klasik (`windows` crate,
+  `Win32_Devices_Bluetooth`) untuk inquiry, autentikasi tanpa PIN, dan pengaktifan layanan
+  audio.
 - **GUI**: `src/main.rs` menyiapkan tracing dan runtime tokio lalu menjalankan aplikasi GPUI.
   `src/app.rs` menyimpan status dan aksi, `src/ui.rs` merender jendela; kalibrasi berjalan di
   `tokio::spawn_blocking`, bunyi tes dan timer trim berjalan sebagai tugas tokio.
@@ -145,9 +148,8 @@ dibaca untuk migrasi. Setelah migrasi, penyimpanan memakai `triple_sync.json`.
 - Auto-pair hanya bekerja selama `triple_sync` berjalan dan perangkat Bluetooth berada dalam
   mode pairing/discoverable.
 - Kalau headphone Bluetooth muncul di Setelan Windows sebagai `Bluetooth Peripheral Device`
-  tanpa endpoint audio (Windows tidak membuat node A2DP), pairing-nya rusak. Saat perangkat
-  melaporkan tersambung tetapi layanan audio menolak diaktifkan, aplikasi menghapus pairing
-  itu otomatis lalu menunggu perangkat masuk mode pairing untuk dipasangkan ulang.
+  tanpa endpoint audio, atau pairing lamanya rusak, hapus perangkat itu dari Setelan Windows
+  lalu aktifkan mode pairing. Aplikasi tidak menghapus pairing perangkat ini secara otomatis.
 - Kalau audio terasa tidak sinkron setelah perangkat Bluetooth tersambung ulang, jalankan
   kalibrasi ulang (tombol **Kalibrasi Semua** atau kalibrasi satu output di panel **Trim**).
 - `triple_sync.json`, `triple_sync.cfg`, `master.txt`, dan `triple_sync.log` tidak di-commit

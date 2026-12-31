@@ -237,7 +237,6 @@ fn pair_thread(sh: Arc<Shared>, outs: Vec<(usize, String, String)>) {
     if !targets.is_empty() {
         let mut backoff = 10u64;
         let mut cleaned = vec![false; targets.len()];
-        let mut last_forget: Option<Instant> = None;
         while !sh.stop.load(Relaxed) {
             let mut missing: Vec<String> = Vec::new();
             let mut to_clean: Vec<String> = Vec::new();
@@ -266,77 +265,34 @@ fn pair_thread(sh: Arc<Shared>, outs: Vec<(usize, String, String)>) {
                 nap(&sh, 1000);
                 continue;
             }
-            let known = crate::bt::ensure_audio(&missing);
-            if !known.is_empty() {
-                let mut ready = false;
-                let mut broken: Vec<String> = Vec::new();
-                for f in known {
-                    sh.note(format!("auto-pair {}: {}", f.name, f.detail));
-                    ready |= f.ok;
-                    if !f.ok {
-                        broken.push(crate::bt::keyword(&f.name));
-                    }
-                }
-                if !broken.is_empty()
-                    && last_forget.map(|t| t.elapsed() > Duration::from_secs(300)).unwrap_or(true)
-                {
-                    last_forget = Some(Instant::now());
-                    if crate::bt::forget(&broken) > 0 {
-                        sh.note(String::from("auto-pair: pairing Bluetooth rusak dihapus otomatis; nyalakan perangkat dan aktifkan mode pairing"));
-                    }
-                }
-                if ready {
-                    backoff = 10;
-                    nap(&sh, 3000);
-                    continue;
-                }
+            let mut ready = false;
+            for f in crate::bt::ensure_audio(&missing) {
+                sh.note(format!("auto-pair {}: {}", f.name, f.detail));
+                ready |= f.ok;
             }
-            match crate::bt::scan_and_pair(&missing) {
-                Ok(found) if !found.is_empty() => {
-                    let mut ready = false;
-                    for f in found {
-                        sh.note(format!("auto-pair {}: {}", f.name, f.detail));
-                        ready |= f.ok;
-                    }
-                    if ready {
-                        backoff = 10;
-                        nap(&sh, 3000);
-                        continue;
+            if !ready {
+                let mut found = crate::bt::pair_unpaired(&missing, &sh.stop);
+                if !found.iter().any(|f| f.ok) && !sh.stop.load(Relaxed) {
+                    match crate::bt::scan_and_pair(&missing) {
+                        Ok(more) => found.extend(more),
+                        Err(e) => sh.note(format!("auto-pair: {}", e)),
                     }
                 }
-                Ok(_) => {
-                    let paired = crate::bt::pair_unpaired(&missing, &sh.stop);
-                    if paired.is_empty() {
-                        sh.note(format!(
-                            "auto-pair: {} belum ditemukan saat pemindaian; nyalakan perangkat dan aktifkan mode pairing",
-                            missing.join(", ")
-                        ));
-                    } else {
-                        let mut ready = false;
-                        for f in paired {
-                            sh.note(format!("auto-pair {}: {}", f.name, f.detail));
-                            ready |= f.ok;
-                        }
-                        if ready {
-                            backoff = 10;
-                            nap(&sh, 3000);
-                            continue;
-                        }
-                    }
-                }
-                Err(e) => sh.note(format!("auto-pair: {}", e)),
-            }
-            let broken = crate::bt::broken_records(&missing);
-            if !broken.is_empty()
-                && last_forget.map(|t| t.elapsed() > Duration::from_secs(300)).unwrap_or(true)
-            {
-                last_forget = Some(Instant::now());
-                if crate::bt::forget(&missing) > 0 {
+                if found.is_empty() {
                     sh.note(format!(
-                        "auto-pair: record Bluetooth {} tanpa layanan audio dihapus otomatis; aktifkan mode pairing untuk memasangkan ulang",
-                        broken.join(", ")
+                        "auto-pair: {} belum ditemukan saat pemindaian; nyalakan perangkat dan aktifkan mode pairing",
+                        missing.join(", ")
                     ));
                 }
+                for f in found {
+                    sh.note(format!("auto-pair {}: {}", f.name, f.detail));
+                    ready |= f.ok;
+                }
+            }
+            if ready {
+                backoff = 10;
+                nap(&sh, 3000);
+                continue;
             }
             backoff = (backoff * 2).min(60);
             nap(&sh, backoff * 1000);
