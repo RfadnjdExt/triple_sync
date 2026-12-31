@@ -304,10 +304,26 @@ fn pair_thread(sh: Arc<Shared>, outs: Vec<(usize, String, String)>) {
                         continue;
                     }
                 }
-                Ok(_) => sh.note(format!(
-                    "auto-pair: {} belum ditemukan saat pemindaian; nyalakan perangkat dan aktifkan mode pairing",
-                    missing.join(", ")
-                )),
+                Ok(_) => {
+                    let paired = crate::bt::pair_unpaired(&missing, &sh.stop);
+                    if paired.is_empty() {
+                        sh.note(format!(
+                            "auto-pair: {} belum ditemukan saat pemindaian; nyalakan perangkat dan aktifkan mode pairing",
+                            missing.join(", ")
+                        ));
+                    } else {
+                        let mut ready = false;
+                        for f in paired {
+                            sh.note(format!("auto-pair {}: {}", f.name, f.detail));
+                            ready |= f.ok;
+                        }
+                        if ready {
+                            backoff = 10;
+                            nap(&sh, 3000);
+                            continue;
+                        }
+                    }
+                }
                 Err(e) => sh.note(format!("auto-pair: {}", e)),
             }
             backoff = (backoff * 2).min(60);

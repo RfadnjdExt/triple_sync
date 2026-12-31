@@ -1,6 +1,15 @@
 use std::mem::size_of;
 use std::sync::atomic::{AtomicBool, Ordering};
+use std::thread;
+use std::time::{Duration, Instant};
 use windows::core::GUID;
+use windows::Devices::Bluetooth::BluetoothDevice;
+use windows::Devices::Enumeration::{
+    DeviceInformation, DeviceInformationCustomPairing, DeviceInformationPairing, DevicePairingKinds,
+    DevicePairingRequestedEventArgs, DevicePairingResultStatus,
+};
+use windows::Foundation::TypedEventHandler;
+use windows_future::{AsyncStatus, IAsyncOperation};
 use windows::Win32::Devices::Bluetooth::{
     BluetoothAuthenticateDeviceEx, BluetoothFindDeviceClose, BluetoothFindFirstDevice,
     BluetoothFindFirstRadio, BluetoothFindNextDevice, BluetoothFindRadioClose, BluetoothRemoveDevice,
@@ -274,4 +283,104 @@ pub fn scan_and_pair(keywords: &[String]) -> Result<Vec<Found>, String> {
         let _ = CloseHandle(radio);
     }
     Ok(found)
+}
+
+fn wait<T: windows::core::RuntimeType + 'static>(op: &IAsyncOperation<T>, stop: &AtomicBool) -> Result<T, String> {
+    let deadline = Instant::now() + Duration::from_secs(45);
+    let mut done = false;
+    while Instant::now() < deadline && !stop.load(Ordering::Relaxed) {
+        match op.Status() {
+            Ok(s)
+                if s == AsyncStatus::Completed
+                    || s == AsyncStatus::Error
+                    || s == AsyncStatus::Canceled =>
+            {
+                done = true;
+                break;
+            }
+            _ => {}
+        }
+        thread::sleep(Duration::from_millis(200));
+    }
+    if !done {
+        return Err(if stop.load(Ordering::Relaxed) {
+            String::from("dibatalkan")
+        } else {
+            String::from("waktu habis menunggu jawaban perangkat")
+        });
+    }
+    op.GetResults().map_err(|e| e.to_string())
+}
+
+fn pair_one(p: &DeviceInformationPairing, stop: &AtomicBool) -> (String, bool) {
+    let Ok(custom) = p.Custom() else {
+        return (String::from("pairing Windows tidak didukung"), false);
+    };
+    let handler = TypedEventHandler::new(
+        |_s: windows::core::Ref<DeviceInformationCustomPairing>,
+         args: windows::core::Ref<DevicePairingRequestedEventArgs>| {
+            if let Some(a) = args.as_ref() {
+                let _ = a.Accept();
+            }
+            Ok(())
+        },
+    );
+    let token = custom.PairingRequested(&handler).ok();
+    let outcome: Result<_, String> = match custom.PairAsync(DevicePairingKinds::ConfirmOnly) {
+        Ok(op) => wait(&op, stop),
+        Err(e) => Err(e.to_string()),
+    };
+    if let Some(t) = token {
+        let _ = custom.RemovePairingRequested(t);
+    }
+    match outcome {
+        Ok(r) => {
+            let st = r.Status().unwrap_or(DevicePairingResultStatus::Failed);
+            if st == DevicePairingResultStatus::Paired {
+                (String::from("berhasil dipasangkan lewat Windows"), true)
+            } else {
+                (format!("pairing gagal (status {})", st.0), false)
+            }
+        }
+        Err(e) => (format!("pairing gagal: {}", e), false),
+    }
+}
+
+pub fn pair_unpaired(keywords: &[String], stop: &AtomicBool) -> Vec<Found> {
+    let kw: Vec<String> = keywords.iter().map(|k| lower(k)).filter(|k| !k.is_empty()).collect();
+    let mut out = Vec::new();
+    if kw.is_empty() {
+        return out;
+    }
+    let Ok(sel) = BluetoothDevice::GetDeviceSelector() else {
+        return out;
+    };
+    let Ok(op) = DeviceInformation::FindAllAsyncAqsFilter(&sel) else {
+        return out;
+    };
+    let Ok(list) = wait(&op, stop) else {
+        return out;
+    };
+    let count = list.Size().unwrap_or(0);
+    for i in 0..count {
+        if stop.load(Ordering::Relaxed) {
+            break;
+        }
+        let Ok(d) = list.GetAt(i) else { continue };
+        let name = d.Name().map(|h| h.to_string()).unwrap_or_default();
+        let low = lower(&name);
+        if !kw.iter().any(|k| matches(&low, k)) {
+            continue;
+        }
+        let Ok(p) = d.Pairing() else { continue };
+        if p.IsPaired().unwrap_or(true) {
+            continue;
+        }
+        if !p.CanPair().unwrap_or(false) {
+            continue;
+        }
+        let (detail, ok) = pair_one(&p, stop);
+        out.push(Found { name, detail, ok });
+    }
+    out
 }
