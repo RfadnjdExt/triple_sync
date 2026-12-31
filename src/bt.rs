@@ -2,7 +2,11 @@ use std::mem::size_of;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::thread;
 use std::time::{Duration, Instant};
-use windows::core::GUID;
+use windows::core::{GUID, PCWSTR, PWSTR};
+use windows::Win32::Foundation::ERROR_SUCCESS;
+use windows::Win32::System::Registry::{
+    RegCloseKey, RegEnumKeyExW, RegOpenKeyExW, HKEY, HKEY_LOCAL_MACHINE, KEY_READ,
+};
 use windows::Devices::Bluetooth::BluetoothDevice;
 use windows::Devices::Enumeration::{
     DeviceInformation, DeviceInformationCustomPairing, DeviceInformationPairing, DevicePairingKinds,
@@ -136,6 +140,97 @@ pub fn cleanup_stale(keywords: &[String], stop: &AtomicBool) -> usize {
         let _ = CloseHandle(radio);
     }
     removed
+}
+
+fn to_wide(s: &str) -> Vec<u16> {
+    let mut v: Vec<u16> = s.encode_utf16().collect();
+    v.push(0);
+    v
+}
+
+fn audio_node(address: u64) -> bool {
+    let key = to_wide(&format!(
+        "SYSTEM\\CurrentControlSet\\Enum\\BTHENUM\\Dev_{:012X}",
+        address
+    ));
+    unsafe {
+        let mut h = HKEY::default();
+        if RegOpenKeyExW(
+            HKEY_LOCAL_MACHINE,
+            PCWSTR(key.as_ptr()),
+            None,
+            KEY_READ,
+            &mut h,
+        ) != ERROR_SUCCESS
+        {
+            return false;
+        }
+        let mut found = false;
+        let mut i = 0u32;
+        loop {
+            let mut buf = [0u16; 256];
+            let mut len = buf.len() as u32;
+            if RegEnumKeyExW(h, i, Some(PWSTR(buf.as_mut_ptr())), &mut len, None, None, None, None)
+                != ERROR_SUCCESS
+            {
+                break;
+            }
+            let name = String::from_utf16_lossy(&buf[..len as usize]).to_lowercase();
+            if name.contains("_c00000000") {
+                found = true;
+                break;
+            }
+            i += 1;
+        }
+        let _ = RegCloseKey(h);
+        found
+    }
+}
+
+pub fn broken_records(keywords: &[String]) -> Vec<String> {
+    let kw: Vec<String> = keywords.iter().map(|k| lower(k)).filter(|k| !k.is_empty()).collect();
+    let mut out = Vec::new();
+    if kw.is_empty() {
+        return out;
+    }
+    let Some((radio, find)) = radio() else {
+        return out;
+    };
+    let search = BLUETOOTH_DEVICE_SEARCH_PARAMS {
+        dwSize: size_of::<BLUETOOTH_DEVICE_SEARCH_PARAMS>() as u32,
+        fReturnAuthenticated: true.into(),
+        fReturnRemembered: true.into(),
+        fReturnUnknown: false.into(),
+        fReturnConnected: true.into(),
+        fIssueInquiry: false.into(),
+        cTimeoutMultiplier: 0,
+        hRadio: radio,
+    };
+    let mut info = new_info();
+    if let Ok(h) = unsafe { BluetoothFindFirstDevice(&search, &mut info) } {
+        loop {
+            let name = name_of(&info);
+            let low = lower(&name);
+            if (info.fRemembered.as_bool() || info.fAuthenticated.as_bool())
+                && kw.iter().any(|k| matches(&low, k))
+            {
+                let address = unsafe { info.Address.Anonymous.ullLong };
+                if !audio_node(address) {
+                    out.push(name);
+                }
+            }
+            info = new_info();
+            if unsafe { BluetoothFindNextDevice(h, &mut info) }.is_err() {
+                break;
+            }
+        }
+        let _ = unsafe { BluetoothFindDeviceClose(h) };
+    }
+    unsafe {
+        let _ = BluetoothFindRadioClose(find);
+        let _ = CloseHandle(radio);
+    }
+    out
 }
 
 pub fn forget(keywords: &[String]) -> usize {

@@ -326,6 +326,18 @@ fn pair_thread(sh: Arc<Shared>, outs: Vec<(usize, String, String)>) {
                 }
                 Err(e) => sh.note(format!("auto-pair: {}", e)),
             }
+            let broken = crate::bt::broken_records(&missing);
+            if !broken.is_empty()
+                && last_forget.map(|t| t.elapsed() > Duration::from_secs(300)).unwrap_or(true)
+            {
+                last_forget = Some(Instant::now());
+                if crate::bt::forget(&missing) > 0 {
+                    sh.note(format!(
+                        "auto-pair: record Bluetooth {} tanpa layanan audio dihapus otomatis; aktifkan mode pairing untuk memasangkan ulang",
+                        broken.join(", ")
+                    ));
+                }
+            }
             backoff = (backoff * 2).min(60);
             nap(&sh, backoff * 1000);
         }
