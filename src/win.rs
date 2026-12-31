@@ -1,195 +1,80 @@
 use std::ffi::c_void;
 use std::ptr;
 use std::sync::Mutex;
-
-pub type Hr = i32;
-
-#[repr(C)]
-#[derive(Clone, Copy)]
-pub struct Guid {
-    pub d1: u32,
-    pub d2: u16,
-    pub d3: u16,
-    pub d4: [u8; 8],
-}
-
-#[repr(C)]
-pub struct PropertyKey {
-    pub fmtid: Guid,
-    pub pid: u32,
-}
-
-#[repr(C)]
-pub struct PropVariant {
-    pub vt: u16,
-    pub r1: u16,
-    pub r2: u16,
-    pub r3: u16,
-    pub p: *mut u16,
-    pub pad: usize,
-}
-
-const CLSID_MM_DEVICE_ENUMERATOR: Guid = Guid {
-    d1: 0xBCDE0395,
-    d2: 0xE52F,
-    d3: 0x467C,
-    d4: [0x8E, 0x3D, 0xC4, 0x57, 0x92, 0x91, 0x69, 0x2E],
+use windows::core::{interface, BOOL, GUID, HRESULT, IUnknown, PCWSTR, PWSTR};
+use windows::Win32::Foundation::PROPERTYKEY;
+use windows::Win32::Media::Audio::Endpoints::IAudioEndpointVolume;
+use windows::Win32::Media::Audio::{
+    eConsole, IAudioCaptureClient, IAudioClient, IAudioRenderClient, IMMDevice, IMMDeviceEnumerator,
+    MMDeviceEnumerator, AUDCLNT_SHAREMODE_SHARED, DEVICE_STATE_ACTIVE, EDataFlow, WAVEFORMATEX,
 };
-
-const IID_IMM_DEVICE_ENUMERATOR: Guid = Guid {
-    d1: 0xA95664D2,
-    d2: 0x9614,
-    d3: 0x4F35,
-    d4: [0xA7, 0x46, 0xDE, 0x8D, 0xB6, 0x36, 0x17, 0xE6],
+use windows::Win32::Media::{timeBeginPeriod, timeEndPeriod};
+use windows::Win32::System::Com::{
+    CoCreateInstance, CoInitializeEx, CoTaskMemFree, CoUninitialize, CLSCTX_ALL, COINIT_APARTMENTTHREADED, COINIT_MULTITHREADED,
+    STGM,
 };
-
-const IID_IAUDIO_CLIENT: Guid = Guid {
-    d1: 0x1CB9AD4C,
-    d2: 0xDBFA,
-    d3: 0x4C32,
-    d4: [0xB1, 0x78, 0xC2, 0xF5, 0x68, 0xA7, 0x03, 0xB2],
+use windows::Win32::System::Com::StructuredStorage::{
+    PropVariantClear, PropVariantToStringAlloc,
 };
+use windows::Win32::System::Console::SetConsoleCtrlHandler;
+use windows::Win32::System::Performance::{QueryPerformanceCounter, QueryPerformanceFrequency};
+use windows::Win32::System::Threading::AvSetMmThreadCharacteristicsW;
 
-const IID_IAUDIO_RENDER_CLIENT: Guid = Guid {
-    d1: 0xF294ACFC,
-    d2: 0x3146,
-    d3: 0x4483,
-    d4: [0xA7, 0xBF, 0xAD, 0xDC, 0xA7, 0xC2, 0x60, 0xE2],
-};
-
-const IID_IAUDIO_CAPTURE_CLIENT: Guid = Guid {
-    d1: 0xC8ADBD64,
-    d2: 0xE71E,
-    d3: 0x48A0,
-    d4: [0xA4, 0xDE, 0x18, 0x5C, 0x39, 0x5C, 0xD3, 0x17],
-};
-
-const IID_IAUDIO_ENDPOINT_VOLUME: Guid = Guid {
-    d1: 0x5CDF2C82,
-    d2: 0x841E,
-    d3: 0x4546,
-    d4: [0x97, 0x22, 0x0C, 0xF7, 0x40, 0x78, 0x22, 0x9A],
-};
-
-const CLSID_POLICY_CONFIG_CLIENT: Guid = Guid {
-    d1: 0x870af99c,
-    d2: 0x171d,
-    d3: 0x4f9e,
-    d4: [0xaf, 0x0d, 0xe6, 0x3d, 0xf4, 0x0c, 0x2b, 0xc9],
-};
-
-const IID_IPOLICY_CONFIG: Guid = Guid {
-    d1: 0xf8679f50,
-    d2: 0x850a,
-    d3: 0x41cf,
-    d4: [0x9c, 0x72, 0x43, 0x0f, 0x29, 0x02, 0x90, 0xc8],
-};
-
-const PKEY_FRIENDLY_NAME: PropertyKey = PropertyKey {
-    fmtid: Guid {
-        d1: 0xA45C254E,
-        d2: 0xDF1C,
-        d3: 0x4EFD,
-        d4: [0x80, 0x20, 0x67, 0xD1, 0x46, 0xA8, 0x50, 0xE0],
-    },
+const PKEY_FRIENDLY_NAME: PROPERTYKEY = PROPERTYKEY {
+    fmtid: GUID::from_u128(0xa45c254e_df1c_4efd_8020_67d146a850e0),
     pid: 14,
 };
 
-#[link(name = "ole32")]
-unsafe extern "system" {
-    fn CoInitializeEx(reserved: *mut c_void, coinit: u32) -> Hr;
-    fn CoUninitialize();
-    fn CoCreateInstance(
-        clsid: *const Guid,
-        outer: *mut c_void,
-        ctx: u32,
-        iid: *const Guid,
-        out: *mut *mut c_void,
-    ) -> Hr;
-    fn CoTaskMemFree(p: *mut c_void);
-    fn PropVariantClear(pv: *mut PropVariant) -> Hr;
+const CLSID_POLICY_CONFIG: GUID = GUID::from_u128(0x870af99c_171d_4f9e_af0d_e63df40c2bc9);
+
+#[interface("f8679f50-850a-41cf-9c72-430f290290c8")]
+unsafe trait IPolicyConfig: windows::core::IUnknown {
+    fn get_mix_format(&self) -> HRESULT;
+    fn get_device_format(&self) -> HRESULT;
+    fn reset_device_format(&self) -> HRESULT;
+    fn set_device_format(&self) -> HRESULT;
+    fn get_processing_period(&self) -> HRESULT;
+    fn set_processing_period(&self) -> HRESULT;
+    fn get_share_mode(&self) -> HRESULT;
+    fn set_share_mode(&self) -> HRESULT;
+    fn get_property_value(&self) -> HRESULT;
+    fn set_property_value(&self) -> HRESULT;
+    fn set_default_endpoint(&self, device_id: PCWSTR, role: i32) -> HRESULT;
+    fn set_endpoint_visibility(&self, device_id: PCWSTR, visible: i32) -> HRESULT;
 }
 
-#[link(name = "kernel32")]
-unsafe extern "system" {
-    fn QueryPerformanceCounter(v: *mut i64) -> i32;
-    fn QueryPerformanceFrequency(v: *mut i64) -> i32;
-    fn SetConsoleOutputCP(cp: u32) -> i32;
-    fn SetConsoleCtrlHandler(handler: Option<extern "system" fn(u32) -> i32>, add: i32) -> i32;
-}
-
-#[link(name = "winmm")]
-unsafe extern "system" {
-    fn timeBeginPeriod(ms: u32) -> u32;
-    fn timeEndPeriod(ms: u32) -> u32;
-}
-
-#[link(name = "avrt")]
-unsafe extern "system" {
-    fn AvSetMmThreadCharacteristicsW(task: *const u16, idx: *mut u32) -> *mut c_void;
-}
-
-unsafe fn vt(p: *mut c_void, i: usize) -> *const c_void {
-    unsafe {
-        let table = *(p as *const *const *const c_void);
-        *table.add(i)
-    }
-}
-
-macro_rules! call {
-    ($p:expr, $i:expr, ($($t:ty),*) -> $r:ty, $($a:expr),*) => {{
-        let p: *mut c_void = $p;
-        let f: extern "system" fn(*mut c_void $(, $t)*) -> $r =
-            std::mem::transmute(vt(p, $i));
-        f(p $(, $a)*)
-    }};
-}
-
-pub fn chk(hr: Hr, what: &str) -> Result<(), String> {
-    if hr < 0 {
-        Err(format!("{} gagal (0x{:08X})", what, hr as u32))
-    } else {
-        Ok(())
-    }
-}
-
-pub struct Com(pub *mut c_void);
-
-unsafe impl Send for Com {}
-
-impl Drop for Com {
-    fn drop(&mut self) {
-        if !self.0.is_null() {
-            unsafe {
-                let f: extern "system" fn(*mut c_void) -> u32 = std::mem::transmute(vt(self.0, 2));
-                f(self.0);
-            }
-        }
-    }
-}
-
-unsafe fn wide_to_string(p: *const u16) -> String {
-    unsafe {
-        if p.is_null() {
-            return String::new();
-        }
-        let mut n = 0usize;
-        while *p.add(n) != 0 {
-            n += 1;
-        }
-        String::from_utf16_lossy(std::slice::from_raw_parts(p, n))
-    }
-}
-
-fn to_wide(s: &str) -> Vec<u16> {
+fn wide(s: &str) -> Vec<u16> {
     let mut v: Vec<u16> = s.encode_utf16().collect();
     v.push(0);
     v
 }
 
+unsafe fn pwstr_to_string(p: PWSTR) -> String {
+    unsafe {
+        if p.0.is_null() {
+            return String::new();
+        }
+        let mut n = 0usize;
+        while *p.0.add(n) != 0 {
+            n += 1;
+        }
+        String::from_utf16_lossy(std::slice::from_raw_parts(p.0, n))
+    }
+}
+
+fn err(what: &str, e: windows::core::Error) -> String {
+    format!("{} gagal: {}", what, e)
+}
+
 pub fn com_init() {
     unsafe {
-        CoInitializeEx(ptr::null_mut(), 0);
+        let _ = CoInitializeEx(None, COINIT_MULTITHREADED);
+    }
+}
+
+pub fn com_init_sta() {
+    unsafe {
+        let _ = CoInitializeEx(None, COINIT_APARTMENTTHREADED);
     }
 }
 
@@ -199,29 +84,23 @@ pub fn com_uninit() {
     }
 }
 
-pub fn set_utf8() {
-    unsafe {
-        SetConsoleOutputCP(65001);
-    }
-}
-
 pub fn timer_begin() {
     unsafe {
-        timeBeginPeriod(1);
+        let _ = timeBeginPeriod(1);
     }
 }
 
 pub fn timer_end() {
     unsafe {
-        timeEndPeriod(1);
+        let _ = timeEndPeriod(1);
     }
 }
 
 pub fn pro_audio() {
-    let name = to_wide("Pro Audio");
+    let name = wide("Pro Audio");
     let mut idx: u32 = 0;
     unsafe {
-        AvSetMmThreadCharacteristicsW(name.as_ptr(), &mut idx);
+        let _ = AvSetMmThreadCharacteristicsW(PCWSTR(name.as_ptr()), &mut idx);
     }
 }
 
@@ -229,8 +108,8 @@ pub fn qpc_100ns() -> i64 {
     let mut c: i64 = 0;
     let mut f: i64 = 0;
     unsafe {
-        QueryPerformanceCounter(&mut c);
-        QueryPerformanceFrequency(&mut f);
+        let _ = QueryPerformanceCounter(&mut c);
+        let _ = QueryPerformanceFrequency(&mut f);
     }
     if f <= 0 {
         return 0;
@@ -238,15 +117,16 @@ pub fn qpc_100ns() -> i64 {
     ((c as i128) * 10_000_000 / (f as i128)) as i64
 }
 
-pub fn float_format(ch: u16, rate: u32) -> [u8; 18] {
-    let mut b = [0u8; 18];
-    b[0..2].copy_from_slice(&3u16.to_le_bytes());
-    b[2..4].copy_from_slice(&ch.to_le_bytes());
-    b[4..8].copy_from_slice(&rate.to_le_bytes());
-    b[8..12].copy_from_slice(&(rate * ch as u32 * 4).to_le_bytes());
-    b[12..14].copy_from_slice(&(ch * 4).to_le_bytes());
-    b[14..16].copy_from_slice(&32u16.to_le_bytes());
-    b
+pub fn float_format(ch: u16, rate: u32) -> WAVEFORMATEX {
+    WAVEFORMATEX {
+        wFormatTag: 3,
+        nChannels: ch,
+        nSamplesPerSec: rate,
+        nAvgBytesPerSec: rate * ch as u32 * 4,
+        nBlockAlign: ch * 4,
+        wBitsPerSample: 32,
+        cbSize: 0,
+    }
 }
 
 #[derive(Clone, Copy)]
@@ -264,15 +144,15 @@ pub struct MixFormat {
 }
 
 impl MixFormat {
-    pub fn ptr(&self) -> *const u8 {
-        self.raw as *const u8
+    pub fn ptr(&self) -> *const WAVEFORMATEX {
+        self.raw as *const WAVEFORMATEX
     }
 }
 
 impl Drop for MixFormat {
     fn drop(&mut self) {
         unsafe {
-            CoTaskMemFree(self.raw);
+            CoTaskMemFree(Some(self.raw as *const c_void));
         }
     }
 }
@@ -330,11 +210,13 @@ pub fn match_name<'a>(list: &'a [DeviceInfo], want: &str) -> Option<&'a DeviceIn
 pub fn resolve_in(en: &Enumerator, id: &str, name: &str) -> Option<DeviceInfo> {
     if !id.is_empty() {
         if let Ok(d) = en.get(id) {
-            let n = d.name();
-            return Some(DeviceInfo {
-                id: id.to_string(),
-                name: if n == "?" { name.to_string() } else { n },
-            });
+            if d.active() {
+                let n = d.name();
+                return Some(DeviceInfo {
+                    id: id.to_string(),
+                    name: if n == "?" { name.to_string() } else { n },
+                });
+            }
         }
     }
     if name.is_empty() {
@@ -349,20 +231,21 @@ pub fn resolve_dev(id: &str, name: &str) -> Option<DeviceInfo> {
     resolve_in(&en, id, name)
 }
 
+pub fn list_devices(flow: u32) -> Result<Vec<DeviceInfo>, String> {
+    Enumerator::new()?.list(flow)
+}
+
 pub fn set_default_render(id: &str) -> Result<(), String> {
     unsafe {
-        let mut p: *mut c_void = ptr::null_mut();
-        chk(
-            CoCreateInstance(&CLSID_POLICY_CONFIG_CLIENT, ptr::null_mut(), 23, &IID_IPOLICY_CONFIG, &mut p),
-            "CoCreateInstance(PolicyConfig)",
-        )?;
-        let com = Com(p);
-        let w = to_wide(id);
+        let policy: IPolicyConfig =
+            CoCreateInstance(&CLSID_POLICY_CONFIG, None::<&IUnknown>, CLSCTX_ALL)
+                .map_err(|e| err("CoCreateInstance(PolicyConfig)", e))?;
+        let w = wide(id);
         let mut first_err: Option<String> = None;
         for role in 0..3i32 {
-            let hr = call!(com.0, 13, (*const u16, i32) -> Hr, w.as_ptr(), role);
-            if hr < 0 && first_err.is_none() {
-                first_err = Some(format!("SetDefaultEndpoint gagal (0x{:08X})", hr as u32));
+            let hr = policy.set_default_endpoint(PCWSTR(w.as_ptr()), role);
+            if hr.is_err() && first_err.is_none() {
+                first_err = Some(format!("SetDefaultEndpoint gagal (0x{:08X})", hr.0 as u32));
             }
         }
         match first_err {
@@ -374,14 +257,14 @@ pub fn set_default_render(id: &str) -> Result<(), String> {
 
 static SAVED_DEFAULT: Mutex<Option<String>> = Mutex::new(None);
 
-extern "system" fn ctrl_restore(_ctrl: u32) -> i32 {
+unsafe extern "system" fn ctrl_restore(_ctrl: u32) -> BOOL {
     let prev = SAVED_DEFAULT.lock().ok().and_then(|mut g| g.take());
     if let Some(prev) = prev {
         com_init();
         let _ = set_default_render(&prev);
         com_uninit();
     }
-    0
+    BOOL(0)
 }
 
 pub fn capture_to_default(capture_id: &str, capture_name: &str) -> Option<String> {
@@ -401,7 +284,7 @@ pub fn capture_to_default(capture_id: &str, capture_name: &str) -> Option<String
         *g = Some(prev);
     }
     unsafe {
-        SetConsoleCtrlHandler(Some(ctrl_restore), 1);
+        let _ = SetConsoleCtrlHandler(Some(ctrl_restore), true);
     }
     Some(prev_name)
 }
@@ -443,46 +326,32 @@ pub fn restore_default(capture_id: &str) -> Option<String> {
     Some(name)
 }
 
-pub struct Enumerator(Com);
-pub struct Device(Com);
-pub struct AudioClient(Com);
-pub struct RenderClient(Com);
-pub struct CaptureClient(Com);
-pub struct EndpointVolume(Com);
+pub struct Enumerator(IMMDeviceEnumerator);
+pub struct Device(IMMDevice);
+pub struct AudioClient(IAudioClient);
+pub struct RenderClient(IAudioRenderClient);
+pub struct CaptureClient(IAudioCaptureClient);
+pub struct EndpointVolume(IAudioEndpointVolume);
 
 impl EndpointVolume {
     pub fn set_volume(&self, level: f32) -> Result<(), String> {
         unsafe {
-            chk(
-                call!((self.0).0, 7, (f32, *const Guid) -> Hr, level.clamp(0.0, 1.0), ptr::null()),
-                "SetMasterVolumeLevelScalar",
-            )
+            self.0
+                .SetMasterVolumeLevelScalar(level.clamp(0.0, 1.0), ptr::null())
+                .map_err(|e| err("SetMasterVolumeLevelScalar", e))
         }
     }
 
     pub fn set_mute(&self, mute: bool) -> Result<(), String> {
-        unsafe {
-            chk(
-                call!((self.0).0, 14, (i32, *const Guid) -> Hr, if mute { 1 } else { 0 }, ptr::null()),
-                "SetMute",
-            )
-        }
+        unsafe { self.0.SetMute(mute, ptr::null()).map_err(|e| err("SetMute", e)) }
     }
 
     pub fn volume(&self) -> Result<f32, String> {
-        unsafe {
-            let mut v: f32 = 0.0;
-            chk(call!((self.0).0, 9, (*mut f32) -> Hr, &mut v), "GetMasterVolumeLevelScalar")?;
-            Ok(v)
-        }
+        unsafe { self.0.GetMasterVolumeLevelScalar().map_err(|e| err("GetMasterVolumeLevelScalar", e)) }
     }
 
     pub fn muted(&self) -> Result<bool, String> {
-        unsafe {
-            let mut m: i32 = 0;
-            chk(call!((self.0).0, 15, (*mut i32) -> Hr, &mut m), "GetMute")?;
-            Ok(m != 0)
-        }
+        unsafe { self.0.GetMute().map(|b| b.as_bool()).map_err(|e| err("GetMute", e)) }
     }
 }
 
@@ -496,38 +365,24 @@ pub struct Packet {
 impl Enumerator {
     pub fn new() -> Result<Enumerator, String> {
         unsafe {
-            let mut p: *mut c_void = ptr::null_mut();
-            chk(
-                CoCreateInstance(
-                    &CLSID_MM_DEVICE_ENUMERATOR,
-                    ptr::null_mut(),
-                    23,
-                    &IID_IMM_DEVICE_ENUMERATOR,
-                    &mut p,
-                ),
-                "CoCreateInstance",
-            )?;
-            Ok(Enumerator(Com(p)))
+            let e: IMMDeviceEnumerator =
+                CoCreateInstance(&MMDeviceEnumerator, None::<&windows::core::IUnknown>, CLSCTX_ALL)
+                    .map_err(|e| err("CoCreateInstance(MMDeviceEnumerator)", e))?;
+            Ok(Enumerator(e))
         }
     }
 
     pub fn list(&self, flow: u32) -> Result<Vec<DeviceInfo>, String> {
         unsafe {
-            let mut coll: *mut c_void = ptr::null_mut();
-            chk(
-                call!((self.0).0, 3, (u32, u32, *mut *mut c_void) -> Hr, flow, 1, &mut coll),
-                "EnumAudioEndpoints",
-            )?;
-            let coll = Com(coll);
-            let mut count: u32 = 0;
-            chk(call!(coll.0, 3, (*mut u32) -> Hr, &mut count), "GetCount")?;
+            let coll = self
+                .0
+                .EnumAudioEndpoints(EDataFlow(flow as i32), DEVICE_STATE_ACTIVE)
+                .map_err(|e| err("EnumAudioEndpoints", e))?;
+            let count = coll.GetCount().map_err(|e| err("GetCount", e))?;
             let mut out = Vec::new();
             for i in 0..count {
-                let mut d: *mut c_void = ptr::null_mut();
-                if call!(coll.0, 4, (u32, *mut *mut c_void) -> Hr, i, &mut d) < 0 {
-                    continue;
-                }
-                let dev = Device(Com(d));
+                let Ok(d) = coll.Item(i) else { continue };
+                let dev = Device(d);
                 if let Ok(id) = dev.id() {
                     out.push(DeviceInfo { id, name: dev.name() });
                 }
@@ -538,151 +393,101 @@ impl Enumerator {
 
     pub fn default_device(&self, flow: u32) -> Result<Device, String> {
         unsafe {
-            let mut d: *mut c_void = ptr::null_mut();
-            chk(
-                call!((self.0).0, 4, (u32, u32, *mut *mut c_void) -> Hr, flow, 0, &mut d),
-                "GetDefaultAudioEndpoint",
-            )?;
-            Ok(Device(Com(d)))
+            let d = self
+                .0
+                .GetDefaultAudioEndpoint(EDataFlow(flow as i32), eConsole)
+                .map_err(|e| err("GetDefaultAudioEndpoint", e))?;
+            Ok(Device(d))
         }
     }
 
     pub fn get(&self, id: &str) -> Result<Device, String> {
         unsafe {
-            let w = to_wide(id);
-            let mut d: *mut c_void = ptr::null_mut();
-            chk(
-                call!((self.0).0, 5, (*const u16, *mut *mut c_void) -> Hr, w.as_ptr(), &mut d),
-                "GetDevice",
-            )?;
-            Ok(Device(Com(d)))
+            let w = wide(id);
+            let d = self.0.GetDevice(PCWSTR(w.as_ptr())).map_err(|e| err("GetDevice", e))?;
+            Ok(Device(d))
         }
     }
 }
 
 impl Device {
+    pub fn active(&self) -> bool {
+        unsafe {
+            self.0
+                .GetState()
+                .map(|s| s == DEVICE_STATE_ACTIVE)
+                .unwrap_or(false)
+        }
+    }
+
     pub fn id(&self) -> Result<String, String> {
         unsafe {
-            let mut p: *mut u16 = ptr::null_mut();
-            chk(call!((self.0).0, 5, (*mut *mut u16) -> Hr, &mut p), "GetId")?;
-            let s = wide_to_string(p);
-            CoTaskMemFree(p as *mut c_void);
+            let p = self.0.GetId().map_err(|e| err("GetId", e))?;
+            let s = pwstr_to_string(p);
+            CoTaskMemFree(Some(p.0 as *const c_void));
             Ok(s)
         }
     }
 
     pub fn name(&self) -> String {
         unsafe {
-            let mut ps: *mut c_void = ptr::null_mut();
-            if call!((self.0).0, 4, (u32, *mut *mut c_void) -> Hr, 0, &mut ps) < 0 {
-                return String::from("?");
-            }
-            let ps = Com(ps);
-            let mut pv = PropVariant {
-                vt: 0,
-                r1: 0,
-                r2: 0,
-                r3: 0,
-                p: ptr::null_mut(),
-                pad: 0,
-            };
-            let hr = call!(ps.0, 5, (*const PropertyKey, *mut PropVariant) -> Hr, &PKEY_FRIENDLY_NAME, &mut pv);
+            let Ok(store) = self.0.OpenPropertyStore(STGM(0)) else { return String::from("?") };
+            let Ok(mut pv) = store.GetValue(&PKEY_FRIENDLY_NAME) else { return String::from("?") };
             let mut s = String::from("?");
-            if hr >= 0 && pv.vt == 31 {
-                s = wide_to_string(pv.p);
+            if let Ok(p) = PropVariantToStringAlloc(&pv) {
+                s = pwstr_to_string(p);
+                CoTaskMemFree(Some(p.0 as *const c_void));
             }
-            PropVariantClear(&mut pv);
+            let _ = PropVariantClear(&mut pv);
             s
         }
     }
 
     pub fn client(&self) -> Result<AudioClient, String> {
         unsafe {
-            let mut p: *mut c_void = ptr::null_mut();
-            chk(
-                call!(
-                    (self.0).0,
-                    3,
-                    (*const Guid, u32, *mut c_void, *mut *mut c_void) -> Hr,
-                    &IID_IAUDIO_CLIENT,
-                    23,
-                    ptr::null_mut(),
-                    &mut p
-                ),
-                "Activate",
-            )?;
-            Ok(AudioClient(Com(p)))
+            let c: IAudioClient = self
+                .0
+                .Activate(CLSCTX_ALL, None)
+                .map_err(|e| err("Activate(IAudioClient)", e))?;
+            Ok(AudioClient(c))
         }
     }
 
     pub fn endpoint_volume(&self) -> Result<EndpointVolume, String> {
         unsafe {
-            let mut p: *mut c_void = ptr::null_mut();
-            chk(
-                call!(
-                    (self.0).0,
-                    3,
-                    (*const Guid, u32, *mut c_void, *mut *mut c_void) -> Hr,
-                    &IID_IAUDIO_ENDPOINT_VOLUME,
-                    23,
-                    ptr::null_mut(),
-                    &mut p
-                ),
-                "Activate(volume)",
-            )?;
-            Ok(EndpointVolume(Com(p)))
+            let v: IAudioEndpointVolume = self
+                .0
+                .Activate(CLSCTX_ALL, None)
+                .map_err(|e| err("Activate(IAudioEndpointVolume)", e))?;
+            Ok(EndpointVolume(v))
         }
     }
 }
 
 impl AudioClient {
-    pub fn initialize(&self, flags: u32, duration: i64, fmt: *const u8) -> Result<(), String> {
+    pub fn initialize(&self, flags: u32, duration: i64, fmt: *const WAVEFORMATEX) -> Result<(), String> {
         unsafe {
-            chk(
-                call!(
-                    (self.0).0,
-                    3,
-                    (u32, u32, i64, i64, *const c_void, *const Guid) -> Hr,
-                    0,
-                    flags,
-                    duration,
-                    0,
-                    fmt as *const c_void,
-                    ptr::null()
-                ),
-                "Initialize",
-            )
+            self.0
+                .Initialize(AUDCLNT_SHAREMODE_SHARED, flags, duration, 0, fmt, None)
+                .map_err(|e| err("Initialize", e))
         }
     }
 
     pub fn buffer_size(&self) -> Result<u32, String> {
-        unsafe {
-            let mut n: u32 = 0;
-            chk(call!((self.0).0, 4, (*mut u32) -> Hr, &mut n), "GetBufferSize")?;
-            Ok(n)
-        }
+        unsafe { self.0.GetBufferSize().map_err(|e| err("GetBufferSize", e)) }
     }
 
     pub fn stream_latency(&self) -> Result<i64, String> {
-        unsafe {
-            let mut n: i64 = 0;
-            chk(call!((self.0).0, 5, (*mut i64) -> Hr, &mut n), "GetStreamLatency")?;
-            Ok(n)
-        }
+        unsafe { self.0.GetStreamLatency().map_err(|e| err("GetStreamLatency", e)) }
     }
 
     pub fn padding(&self) -> Result<u32, String> {
-        unsafe {
-            let mut n: u32 = 0;
-            chk(call!((self.0).0, 6, (*mut u32) -> Hr, &mut n), "GetCurrentPadding")?;
-            Ok(n)
-        }
+        unsafe { self.0.GetCurrentPadding().map_err(|e| err("GetCurrentPadding", e)) }
     }
 
     pub fn mix_format(&self) -> Result<MixFormat, String> {
         unsafe {
-            let mut p: *mut c_void = ptr::null_mut();
-            chk(call!((self.0).0, 8, (*mut *mut c_void) -> Hr, &mut p), "GetMixFormat")?;
+            let p = self.0.GetMixFormat().map_err(|e| err("GetMixFormat", e))?;
             let b = p as *const u8;
             let tag = ptr::read_unaligned(b as *const u16);
             let ch = ptr::read_unaligned(b.add(2) as *const u16) as usize;
@@ -698,45 +503,31 @@ impl AudioClient {
                 false
             };
             Ok(MixFormat {
-                fmt: Fmt {
-                    ch,
-                    rate,
-                    bits,
-                    float,
-                    block,
-                },
-                raw: p,
+                fmt: Fmt { ch, rate, bits, float, block },
+                raw: p as *mut c_void,
             })
         }
     }
 
     pub fn start(&self) -> Result<(), String> {
-        unsafe { chk(call!((self.0).0, 10, () -> Hr,), "Start") }
+        unsafe { self.0.Start().map_err(|e| err("Start", e)) }
     }
 
     pub fn stop(&self) -> Result<(), String> {
-        unsafe { chk(call!((self.0).0, 11, () -> Hr,), "Stop") }
+        unsafe { self.0.Stop().map_err(|e| err("Stop", e)) }
     }
 
     pub fn render_service(&self) -> Result<RenderClient, String> {
         unsafe {
-            let mut p: *mut c_void = ptr::null_mut();
-            chk(
-                call!((self.0).0, 14, (*const Guid, *mut *mut c_void) -> Hr, &IID_IAUDIO_RENDER_CLIENT, &mut p),
-                "GetService(render)",
-            )?;
-            Ok(RenderClient(Com(p)))
+            let c: IAudioRenderClient = self.0.GetService().map_err(|e| err("GetService(render)", e))?;
+            Ok(RenderClient(c))
         }
     }
 
     pub fn capture_service(&self) -> Result<CaptureClient, String> {
         unsafe {
-            let mut p: *mut c_void = ptr::null_mut();
-            chk(
-                call!((self.0).0, 14, (*const Guid, *mut *mut c_void) -> Hr, &IID_IAUDIO_CAPTURE_CLIENT, &mut p),
-                "GetService(capture)",
-            )?;
-            Ok(CaptureClient(Com(p)))
+            let c: IAudioCaptureClient = self.0.GetService().map_err(|e| err("GetService(capture)", e))?;
+            Ok(CaptureClient(c))
         }
     }
 }
@@ -748,10 +539,9 @@ impl RenderClient {
         }
         unsafe {
             let n = frames.len() as u32;
-            let mut d: *mut u8 = ptr::null_mut();
-            chk(call!((self.0).0, 3, (u32, *mut *mut u8) -> Hr, n, &mut d), "GetBuffer")?;
+            let d = self.0.GetBuffer(n).map_err(|e| err("GetBuffer(render)", e))?;
             ptr::copy_nonoverlapping(frames.as_ptr() as *const u8, d, frames.len() * 8);
-            chk(call!((self.0).0, 4, (u32, u32) -> Hr, n, 0), "ReleaseBuffer")
+            self.0.ReleaseBuffer(n, 0).map_err(|e| err("ReleaseBuffer(render)", e))
         }
     }
 }
@@ -759,41 +549,24 @@ impl RenderClient {
 impl CaptureClient {
     pub fn read(&self, block: usize) -> Result<Option<Packet>, String> {
         unsafe {
-            let mut n: u32 = 0;
-            chk(call!((self.0).0, 5, (*mut u32) -> Hr, &mut n), "GetNextPacketSize")?;
+            let n = self.0.GetNextPacketSize().map_err(|e| err("GetNextPacketSize", e))?;
             if n == 0 {
                 return Ok(None);
             }
             let mut d: *mut u8 = ptr::null_mut();
             let mut frames: u32 = 0;
             let mut flags: u32 = 0;
-            let mut dev: u64 = 0;
             let mut q: u64 = 0;
-            chk(
-                call!(
-                    (self.0).0,
-                    3,
-                    (*mut *mut u8, *mut u32, *mut u32, *mut u64, *mut u64) -> Hr,
-                    &mut d,
-                    &mut frames,
-                    &mut flags,
-                    &mut dev,
-                    &mut q
-                ),
-                "GetBuffer",
-            )?;
+            self.0
+                .GetBuffer(&mut d, &mut frames, &mut flags, None, Some(&mut q))
+                .map_err(|e| err("GetBuffer(capture)", e))?;
             let silent = flags & 2 != 0;
             let mut data = Vec::new();
             if !silent && !d.is_null() {
                 data = std::slice::from_raw_parts(d, frames as usize * block).to_vec();
             }
-            chk(call!((self.0).0, 4, (u32) -> Hr, frames), "ReleaseBuffer")?;
-            Ok(Some(Packet {
-                data,
-                frames,
-                silent,
-                qpc: q as i64,
-            }))
+            self.0.ReleaseBuffer(frames).map_err(|e| err("ReleaseBuffer(capture)", e))?;
+            Ok(Some(Packet { data, frames, silent, qpc: q as i64 }))
         }
     }
 }

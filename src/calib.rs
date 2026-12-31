@@ -31,15 +31,31 @@ fn hush(n: usize) -> Vec<[f32; 2]> {
         .collect()
 }
 
-pub fn measure(out_id: &str) -> Result<i64, String> { measure_at(out_id, 1.0) } fn measure_loud(out_id: &str) -> Result<i64, String> { let mut r = measure_at(out_id, 1.0); for g in [2.0f32, 3.2] { if !matches!(&r, Err(e) if e.starts_with("bunyi tes") || e.starts_with("hasil tidak")) { break; } println!("  kurang jelas, volume bunyi tes dinaikkan..."); r = measure_at(out_id, g); } r } fn measure_at(out_id: &str, gain: f32) -> Result<i64, String> {
+pub fn measure(out_id: &str) -> Result<i64, String> {
+    measure_at(out_id, 1.0)
+}
+
+fn measure_loud(out_id: &str, log: &mut dyn FnMut(&str)) -> Result<i64, String> {
+    let mut r = measure_at(out_id, 1.0);
+    for g in [2.0f32, 3.2] {
+        if !matches!(&r, Err(e) if e.starts_with("bunyi tes") || e.starts_with("hasil tidak")) {
+            break;
+        }
+        log("  kurang jelas, volume bunyi tes dinaikkan...");
+        r = measure_at(out_id, g);
+    }
+    r
+}
+
+fn measure_at(out_id: &str, gain: f32) -> Result<i64, String> {
     let en = Enumerator::new()?;
     let mic = en.default_device(1)?.client()?;
     let mf = win::float_format(1, RATE);
-    mic.initialize(FLAGS, 2_000_000, mf.as_ptr())?;
+    mic.initialize(FLAGS, 2_000_000, &mf)?;
     let cc = mic.capture_service()?;
     let cl = en.get(out_id)?.client()?;
     let of = win::float_format(2, RATE);
-    cl.initialize(FLAGS, 2_000_000, of.as_ptr())?;
+    cl.initialize(FLAGS, 2_000_000, &of)?;
     let rc = cl.render_service()?;
     rc.write(&hush(PAD as usize))?;
     mic.start()?;
@@ -114,12 +130,12 @@ pub fn measure(out_id: &str) -> Result<i64, String> { measure_at(out_id, 1.0) } 
     Ok(res[res.len() / 2])
 }
 
-pub fn run(cfg: &mut Config, names: &[String; 3], only: Option<usize>) {
-    println!("Kalibrasi memakai mikrofon laptop. Ruangan tenang, volume cukup, dekatkan semua output ke mikrofon.");
+pub fn run(cfg: &mut Config, names: &[String; 3], only: Option<usize>, log: &mut dyn FnMut(&str)) {
+    log("Kalibrasi memakai mikrofon laptop. Ruangan tenang, volume cukup, dekatkan semua output ke mikrofon.");
     let en = match Enumerator::new() {
         Ok(e) => e,
         Err(e) => {
-            println!("  gagal: {}", e);
+            log(&format!("  gagal: {}", e));
             return;
         }
     };
@@ -129,21 +145,23 @@ pub fn run(cfg: &mut Config, names: &[String; 3], only: Option<usize>) {
                 continue;
             }
         }
-        if cfg.out[i].is_empty() && cfg.out_name[i].is_empty() { continue; }
-        println!("Mengukur output {} ({}) ...", i + 1, names[i]);
+        if cfg.out[i].is_empty() && cfg.out_name[i].is_empty() {
+            continue;
+        }
+        log(&format!("Mengukur output {} ({}) ...", i + 1, names[i]));
         let r = match win::resolve_in(&en, &cfg.out[i], &cfg.out_name[i]) {
             Some(d) => {
                 cfg.out[i] = d.id.clone();
-                measure_loud(&d.id)
+                measure_loud(&d.id, log)
             }
             None => Err(String::from("perangkat tidak ditemukan")),
         };
         match r {
             Ok(us) => {
-                println!("  latensi {:.1} ms", us as f64 / 1000.0);
+                log(&format!("  latensi {:.1} ms", us as f64 / 1000.0));
                 cfg.lo[i] = Some(us);
             }
-            Err(e) => println!("  gagal: {}", e),
+            Err(e) => log(&format!("  gagal: {}", e)),
         }
     }
 }

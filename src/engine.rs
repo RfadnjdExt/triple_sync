@@ -49,6 +49,7 @@ impl Shared {
     }
 
     pub fn note(&self, s: String) {
+        tracing::info!(target: "engine", "{}", s);
         let mut l = self.log.lock().unwrap();
         if l.len() >= 30 {
             l.remove(0);
@@ -119,9 +120,6 @@ impl Engine {
         apply_mix(&self.sh, cfg);
     }
 
-    pub fn click(&self) {
-        self.sh.ring.lock().unwrap().arm_click(dsp::tick());
-    }
 
     pub fn set_trim(&self, i: usize, us: i64) {
         self.sh.trim[i].store(us, Relaxed);
@@ -402,7 +400,7 @@ fn render_session(sh: &Arc<Shared>, i: usize, id: &str) -> Result<(), String> {
     }
     let cl = dev.client()?;
     let fmt = win::float_format(2, RATE);
-    cl.initialize(FLAGS_RENDER, 2_000_000, fmt.as_ptr())?;
+    cl.initialize(FLAGS_RENDER, 2_000_000, &fmt)?;
     let buf = cl.buffer_size()? as i64;
     let rc = cl.render_service()?;
     if !sh.lo_known[i].load(Relaxed) {

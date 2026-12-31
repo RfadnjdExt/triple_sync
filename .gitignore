@@ -2,3 +2,6 @@
 /triple_sync.cfg
 /triple_sync.cfg.bak
 /master.txt
+
+/triple_sync.json
+/triple_sync.log*

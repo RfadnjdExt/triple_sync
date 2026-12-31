@@ -1,7 +1,9 @@
+use serde::{Deserialize, Serialize};
 use std::fs;
 use std::path::PathBuf;
 
-#[derive(Clone)]
+#[derive(Clone, Serialize, Deserialize)]
+#[serde(default)]
 pub struct Config {
     pub capture: String,
     pub cap_name: String,
@@ -21,10 +23,28 @@ pub struct Config {
     pub autodef: u32,
 }
 
-fn path() -> PathBuf {
+fn base(name: &str) -> PathBuf {
     match std::env::current_exe() {
-        Ok(p) => p.with_file_name("triple_sync.cfg"),
-        Err(_) => PathBuf::from("triple_sync.cfg"),
+        Ok(p) => p.with_file_name(name),
+        Err(_) => PathBuf::from(name),
+    }
+}
+
+pub fn app_path(name: &str) -> PathBuf {
+    base(name)
+}
+
+fn json_path() -> PathBuf {
+    base("triple_sync.json")
+}
+
+fn legacy_path() -> PathBuf {
+    base("triple_sync.cfg")
+}
+
+impl Default for Config {
+    fn default() -> Config {
+        Config::new(String::new(), [String::new(), String::new(), String::new()])
     }
 }
 
@@ -50,9 +70,14 @@ impl Config {
         }
     }
 
-    pub fn load() -> Option<Config> {
-        let t = fs::read_to_string(path()).ok()?;
-        let mut c = Config::new(String::new(), [String::new(), String::new(), String::new()]);
+    fn complete(&self) -> bool {
+        !(self.capture.is_empty() && self.cap_name.is_empty())
+            && !(self.out[0].is_empty() && self.out_name[0].is_empty())
+            && !(self.out[2].is_empty() && self.out_name[2].is_empty())
+    }
+
+    fn parse_legacy(t: &str) -> Config {
+        let mut c = Config::default();
         for line in t.lines() {
             if let Some((k, v)) = line.split_once('=') {
                 let v = v.trim();
@@ -85,39 +110,19 @@ impl Config {
                 }
             }
         }
-        if (c.capture.is_empty() && c.cap_name.is_empty())
-            || (c.out[0].is_empty() && c.out_name[0].is_empty())
-            || (c.out[2].is_empty() && c.out_name[2].is_empty())
-        {
-            None
-        } else {
-            Some(c)
-        }
+        c
+    }
+
+    pub fn load() -> Option<Config> {
+        let c = fs::read_to_string(json_path())
+            .ok()
+            .and_then(|t| serde_json::from_str::<Config>(&t).ok())
+            .or_else(|| fs::read_to_string(legacy_path()).ok().map(|t| Config::parse_legacy(&t)))?;
+        if c.complete() { Some(c) } else { None }
     }
 
     pub fn save(&self) -> Result<(), String> {
-        let mut s = String::new();
-        s.push_str(&format!("capture={}\n", self.capture));
-        s.push_str(&format!("capname={}\n", self.cap_name));
-        for i in 0..3 {
-            s.push_str(&format!("out{}={}\n", i, self.out[i]));
-            s.push_str(&format!("out{}name={}\n", i, self.out_name[i]));
-            match self.lo[i] {
-                Some(v) => s.push_str(&format!("lo{}={}\n", i, v)),
-                None => s.push_str(&format!("lo{}=\n", i)),
-            }
-            s.push_str(&format!("trim{}={}\n", i, self.trim[i]));
-        }
-        s.push_str(&format!("mode={}\n", self.mode));
-        s.push_str(&format!("bass={}\n", self.bass));
-        s.push_str(&format!("cutoff={}\n", self.cutoff));
-        s.push_str(&format!("side={}\n", self.side));
-        s.push_str(&format!("verb={}\n", self.verb));
-        s.push_str(&format!("vsize={}\n", self.vsize));
-        s.push_str(&format!("vdamp={}\n", self.vdamp));
-        s.push_str(&format!("vpre={}\n", self.vpre));
-        s.push_str(&format!("vol={}\n", self.vol));
-        s.push_str(&format!("autodef={}\n", if self.autodef == 0 { 0 } else { 1 }));
-        fs::write(path(), s).map_err(|e| format!("gagal menyimpan konfigurasi: {}", e))
+        let t = serde_json::to_string_pretty(self).map_err(|e| format!("gagal menyimpan konfigurasi: {}", e))?;
+        fs::write(json_path(), t).map_err(|e| format!("gagal menyimpan konfigurasi: {}", e))
     }
 }
