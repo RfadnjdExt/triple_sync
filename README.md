@@ -144,6 +144,10 @@ dibaca untuk migrasi. Setelah migrasi, penyimpanan memakai `triple_sync.json`.
 
 - Auto-pair hanya bekerja selama `triple_sync` berjalan dan perangkat Bluetooth berada dalam
   mode pairing/discoverable.
+- Kalau headphone Bluetooth muncul di Setelan Windows sebagai `Bluetooth Peripheral Device`
+  tanpa endpoint audio (Windows tidak membuat node A2DP), pairing-nya rusak: hapus perangkat
+  itu di Setelan > Bluetooth, lalu pasangkan ulang dalam mode pairing. Setelah itu aplikasi
+  akan mengaktifkan layanan audio dan menyambung ulang sendiri.
 - Kalau audio terasa tidak sinkron setelah perangkat Bluetooth tersambung ulang, jalankan
   kalibrasi ulang (tombol **Kalibrasi Semua** atau kalibrasi satu output di panel **Trim**).
 - `triple_sync.json`, `triple_sync.cfg`, `master.txt`, dan `triple_sync.log` tidak di-commit

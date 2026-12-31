@@ -267,23 +267,34 @@ fn pair_thread(sh: Arc<Shared>, outs: Vec<(usize, String, String)>) {
             }
             let known = crate::bt::ensure_audio(&missing);
             if !known.is_empty() {
+                let mut ready = false;
                 for f in known {
                     sh.note(format!("auto-pair {}: {}", f.name, f.detail));
+                    ready |= f.ok;
                 }
-                backoff = 10;
-                nap(&sh, 3000);
-                continue;
-            }
-            match crate::bt::scan_and_pair(&missing) {
-                Ok(found) if !found.is_empty() => {
-                    for f in found {
-                        sh.note(format!("auto-pair {}: {}", f.name, f.detail));
-                    }
+                if ready {
                     backoff = 10;
                     nap(&sh, 3000);
                     continue;
                 }
-                Ok(_) => {}
+            }
+            match crate::bt::scan_and_pair(&missing) {
+                Ok(found) if !found.is_empty() => {
+                    let mut ready = false;
+                    for f in found {
+                        sh.note(format!("auto-pair {}: {}", f.name, f.detail));
+                        ready |= f.ok;
+                    }
+                    if ready {
+                        backoff = 10;
+                        nap(&sh, 3000);
+                        continue;
+                    }
+                }
+                Ok(_) => sh.note(format!(
+                    "auto-pair: {} belum ditemukan saat pemindaian; nyalakan perangkat dan aktifkan mode pairing",
+                    missing.join(", ")
+                )),
                 Err(e) => sh.note(format!("auto-pair: {}", e)),
             }
             backoff = (backoff * 2).min(60);

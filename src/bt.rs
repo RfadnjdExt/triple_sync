@@ -16,6 +16,7 @@ const AVRCP_CONTROLLER: GUID = GUID::from_u128(0x0000_110e_0000_1000_8000_0080_5
 pub struct Found {
     pub name: String,
     pub detail: String,
+    pub ok: bool,
 }
 
 fn lower(s: &str) -> String {
@@ -161,9 +162,9 @@ pub fn ensure_audio(keywords: &[String]) -> Vec<Found> {
                 let detail = if svc_err == 0 {
                     String::from("sudah tersambung, layanan audio aktif")
                 } else {
-                    format!("sudah tersambung (kode layanan 0x{:X})", svc_err)
+                    format!("tersambung tetapi layanan audio gagal diaktifkan (kode 0x{:X})", svc_err)
                 };
-                found.push(Found { name, detail });
+                found.push(Found { name, detail, ok: svc_err == 0 });
             }
             info = new_info();
             if unsafe { BluetoothFindNextDevice(h, &mut info) }.is_err() {
@@ -241,7 +242,7 @@ pub fn scan_and_pair(keywords: &[String]) -> Result<Vec<Found>, String> {
         if removed > 0 {
             detail = format!("{} perangkat lama dihapus, {}", removed, detail);
         }
-        found.push(Found { name, detail });
+        found.push(Found { name, detail, ok: hr >= 0 && svc_err == 0 });
     }
     unsafe {
         let _ = BluetoothFindRadioClose(find);
