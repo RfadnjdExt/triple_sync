@@ -289,6 +289,11 @@ pub fn capture_to_default(capture_id: &str, capture_name: &str) -> Option<String
     Some(prev_name)
 }
 
+pub fn keep_default(capture_id: &str, capture_name: &str) -> bool {
+    clean_name(capture_name).starts_with("cable input")
+        && set_default_render(capture_id).is_ok()
+}
+
 pub fn ensure_input_volume(id: &str) -> bool {
     let Ok(en) = Enumerator::new() else { return false };
     let Ok(dev) = en.get(id) else { return false };

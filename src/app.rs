@@ -317,6 +317,13 @@ impl TripleSyncApp {
                     .and_then(|d| d.id().ok())
                     .map(|id| id.eq_ignore_ascii_case(&self.cfg.capture))
                     .unwrap_or(true);
+                if !self.default_ok
+                    && self.cfg.autodef != 0
+                    && win::keep_default(&self.cfg.capture, &self.cfg.cap_name)
+                {
+                    self.default_ok = true;
+                    self.log("Default output direbut perangkat lain; dikembalikan ke CABLE Input.");
+                }
             }
         } else {
             self.default_ok = true;

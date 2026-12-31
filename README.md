@@ -36,7 +36,7 @@ tambahan (mis. output surround/bass) yang harus berbunyi serempak.
      dialog) lalu memindai perangkat baru sebagai cadangan,
   3. hanya menghapus riwayat lama bernama sama yang tidak sedang tersambung, tanpa
      menyentuh perangkat yang aktif maupun pairing yang sedang dipakai.
-- **Auto-kalibrasi** output 3 secara berkala (tiap 5 menit) memakai mikrofon.
+- **Auto-kalibrasi** output 3 secara berkala (selang acak 5-15 menit) memakai mikrofon.
 - **Log**: aktivitas penting ditulis ke berkas `triple_sync.log` dan panel LOG di jendela.
 
 ## Teknologi

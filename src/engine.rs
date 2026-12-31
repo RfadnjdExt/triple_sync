@@ -199,6 +199,13 @@ fn nap(sh: &Shared, ms: u64) {
     }
 }
 
+// Acak 5-15 menit, tanpa crate tambahan: RandomState di-seed acak oleh std.
+fn auto_interval_ms() -> u64 {
+    use std::hash::{BuildHasher, Hasher, RandomState};
+    let r = RandomState::new().build_hasher().finish();
+    5 * 60_000 + r % (10 * 60_000 + 1)
+}
+
 fn missing(what: &str, id: &str, name: &str) -> String {
     let label = if name.is_empty() { id } else { name };
     format!("{}: perangkat {} tidak ditemukan", what, label)
@@ -207,7 +214,7 @@ fn missing(what: &str, id: &str, name: &str) -> String {
 fn auto_thread(sh: Arc<Shared>, id: String, name: String) {
     win::com_init();
     loop {
-        nap(&sh, 5 * 60_000);
+        nap(&sh, auto_interval_ms());
         if sh.stop.load(Relaxed) { break; }
         if !sh.active[2].load(Relaxed) { continue; }
         sh.mute.store(true, Relaxed);
