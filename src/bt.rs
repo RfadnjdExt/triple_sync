@@ -11,9 +11,9 @@ use windows::Devices::Enumeration::{
 use windows::Foundation::TypedEventHandler;
 use windows_future::{AsyncStatus, IAsyncOperation};
 use windows::Win32::Devices::Bluetooth::{
-    BluetoothAuthenticateDeviceEx, BluetoothFindDeviceClose, BluetoothFindFirstDevice,
+    BluetoothFindDeviceClose, BluetoothFindFirstDevice,
     BluetoothFindFirstRadio, BluetoothFindNextDevice, BluetoothFindRadioClose, BluetoothRemoveDevice,
-    BluetoothSetServiceState, AUTHENTICATION_REQUIREMENTS, BLUETOOTH_DEVICE_INFO, BLUETOOTH_SERVICE_DISABLE,
+    BluetoothSetServiceState, BLUETOOTH_DEVICE_INFO, BLUETOOTH_SERVICE_DISABLE,
     BLUETOOTH_DEVICE_SEARCH_PARAMS, BLUETOOTH_FIND_RADIO_PARAMS, BLUETOOTH_SERVICE_ENABLE,
 };
 use windows::Win32::Foundation::{CloseHandle, HANDLE};
@@ -32,7 +32,6 @@ pub struct Found {
 
 const ALREADY_ENABLED: u32 = 0x8007_0057;
 const ALREADY_ENABLED_WIN32: u32 = 0x57;
-const ALREADY_AUTHENTICATED: u32 = 259;
 
 unsafe fn enable_audio(radio: HANDLE, info: &BLUETOOTH_DEVICE_INFO) -> u32 {
     let set = |g: &GUID| unsafe { BluetoothSetServiceState(Some(radio), info, g, BLUETOOTH_SERVICE_ENABLE) };
@@ -248,7 +247,23 @@ pub fn reconnect(keyword: &str) -> Vec<Found> {
     found
 }
 
-pub fn scan_and_pair(keywords: &[String]) -> Result<Vec<Found>, String> {
+fn pair_address(address: u64, stop: &AtomicBool) -> (String, bool) {
+    let device = BluetoothDevice::FromBluetoothAddressAsync(address)
+        .map_err(|e| e.to_string())
+        .and_then(|op| wait(&op, stop));
+    match device.and_then(|d| d.DeviceInformation().and_then(|i| i.Pairing()).map_err(|e| e.to_string())) {
+        Ok(p) => {
+            if p.IsPaired().unwrap_or(false) {
+                (String::from("sudah dipasangkan"), true)
+            } else {
+                pair_one(&p, stop)
+            }
+        }
+        Err(e) => (format!("pairing gagal: {}", e), false),
+    }
+}
+
+pub fn scan_and_pair(keywords: &[String], stop: &AtomicBool) -> Result<Vec<Found>, String> {
     let kw: Vec<String> = keywords.iter().map(|k| lower(k)).filter(|k| !k.is_empty()).collect();
     if kw.is_empty() {
         return Ok(Vec::new());
@@ -284,22 +299,13 @@ pub fn scan_and_pair(keywords: &[String]) -> Result<Vec<Found>, String> {
     }
     let mut found = Vec::new();
     let never = AtomicBool::new(false);
-    for (name, k, mut info) in matches_new {
+    for (name, k, info) in matches_new {
         let removed = unsafe { cleanup_with_radio(radio, &k, &never) };
-        let rc = unsafe {
-            BluetoothAuthenticateDeviceEx(None, Some(radio), &mut info, None, AUTHENTICATION_REQUIREMENTS(0))
-        };
-        let paired = rc == 0 || rc == ALREADY_AUTHENTICATED;
+        let (mut detail, paired) = pair_address(unsafe { info.Address.Anonymous.ullLong }, stop);
         let svc_err = if paired { unsafe { enable_audio(radio, &info) } } else { 0 };
-        let mut detail = if paired {
-            if svc_err == 0 {
-                String::from("terpasang, layanan audio aktif")
-            } else {
-                format!("terpasang (kode layanan 0x{:X})", svc_err)
-            }
-        } else {
-            format!("gagal dipasangkan (kode {})", rc)
-        };
+        if paired && svc_err != 0 {
+            detail = format!("{} (kode layanan 0x{:X})", detail, svc_err);
+        }
         if removed > 0 {
             detail = format!("{} perangkat lama dihapus, {}", removed, detail);
         }

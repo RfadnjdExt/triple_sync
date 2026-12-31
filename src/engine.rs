@@ -51,6 +51,9 @@ impl Shared {
     pub fn note(&self, s: String) {
         tracing::info!(target: "engine", "{}", s);
         let mut l = self.log.lock().unwrap();
+        if l.contains(&s) {
+            return;
+        }
         if l.len() >= 30 {
             l.remove(0);
         }
@@ -281,7 +284,7 @@ fn pair_thread(sh: Arc<Shared>, outs: Vec<(usize, String, String)>) {
             }
             let mut found = crate::bt::pair_unpaired(&missing, &sh.stop);
             if !found.iter().any(|f| f.ok) && !sh.stop.load(Relaxed) {
-                match crate::bt::scan_and_pair(&missing) {
+                match crate::bt::scan_and_pair(&missing, &sh.stop) {
                     Ok(more) => found.extend(more),
                     Err(e) => sh.note(format!("auto-pair: {}", e)),
                 }
